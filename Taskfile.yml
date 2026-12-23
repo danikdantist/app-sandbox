@@ -1,7 +1,12 @@
 version: "3"
 
+vars:
+  OUT: '{{.DIM_BUILD_DIR | default (print .ROOT_DIR "/../.cache")}}/app-sandbox'
+  PLATFORM_OUT: '{{.DIM_BUILD_DIR | default (print .ROOT_DIR "/../.cache")}}/dim-platform'
+
 # App sandbox tasks. Run from app-sandbox. Dev servers are started by dim-infra: `task dev` there.
 # Buf and the protoc plugins must be on PATH for gen (and therefore for test/build).
+# Build output goes to ${DIM_BUILD_DIR:-../.cache}/<repository>/<component>, outside the sources.
 tasks:
   gen:
     desc: Generate Go, Rust, and TypeScript code from app-sandbox/proto
@@ -35,15 +40,17 @@ tasks:
   backend-rust-lint:
     desc: Run clippy across the Rust workspace with warnings denied
     dir: backend-rust
+    env:
+      CARGO_TARGET_DIR: '{{.OUT}}/backend-rust'
     cmds:
       - cargo clippy --workspace --all-targets -- -D warnings
 
   libs-rust-test:
     desc: Test the shared Rust platform libraries (dim-auth-rust, dim-ws-rust, dim-fast-rust)
     cmds:
-      - cd ../dim-platform/libs/dim-auth-rust && cargo test
-      - cd ../dim-platform/libs/dim-ws-rust && cargo test
-      - cd ../dim-platform/libs/dim-fast-rust && cargo test
+      - cd ../dim-platform/libs/dim-auth-rust && CARGO_TARGET_DIR='{{.PLATFORM_OUT}}/cargo-target' cargo test
+      - cd ../dim-platform/libs/dim-ws-rust && CARGO_TARGET_DIR='{{.PLATFORM_OUT}}/cargo-target' cargo test
+      - cd ../dim-platform/libs/dim-fast-rust && CARGO_TARGET_DIR='{{.PLATFORM_OUT}}/cargo-target' cargo test
 
   backend-test:
     desc: Vet and test the Go backend with the race detector; Postgres contract tests use TEST_DATABASE_URL
@@ -64,6 +71,7 @@ tasks:
       TEST_DATABASE_URL: postgres://dim:dim@127.0.0.1:55432/postgres?sslmode=disable
     env:
       SANDBOX_TEST_DATABASE_URL: '{{.TEST_DATABASE_URL}}'
+      CARGO_TARGET_DIR: '{{.OUT}}/backend-rust'
     cmds:
       - cargo test --workspace
 
@@ -75,17 +83,16 @@ tasks:
       - npm test
 
   frontend-build:
-    desc: Install dependencies and build the frontend into frontend/dist
+    desc: Install dependencies and build the frontend into <output>/frontend/dist
     dir: frontend
     cmds:
       - npm ci
       - npm run build
 
   build:
-    desc: Regenerate contracts, then build both backend binaries (Go & Rust) and the frontend dist
+    desc: Regenerate contracts, then build both backend binaries (Go & Rust) and the frontend dist, all into the build folder
     deps: [gen]
     cmds:
-      - mkdir -p backend-go/bin
-      - cd backend-go && go build -o bin/sandbox ./cmd/sandbox
-      - cd backend-rust && cargo build --release --bin sandbox-rust
+      - cd backend-go && go build -o '{{.OUT}}/backend-go/sandbox' ./cmd/sandbox
+      - cd backend-rust && CARGO_TARGET_DIR='{{.OUT}}/backend-rust' cargo build --release --bin sandbox-rust
       - task: frontend-build

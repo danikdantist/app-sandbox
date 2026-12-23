@@ -50,8 +50,9 @@ COPY frontend/package.json frontend/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY frontend/ ./
 COPY --from=gen /src/frontend/src/gen ./src/gen
+ENV DIM_BUILD_DIR=/out
 RUN npm test && npm run build
 
 FROM scratch AS dist
 # The files live in /www: the root of a container always gets empty system folders (dev, proc, sys), and a deploy copies only /www.
-COPY --from=build /work/app-sandbox/frontend/dist/ /www/
+COPY --from=build /out/app-sandbox/frontend/dist/ /www/

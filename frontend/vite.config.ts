@@ -1,10 +1,15 @@
+import { join } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
 // Vite runs behind the shared Caddy on loopback; the sandbox UI is served for app-sandbox.localhost.
+// The bundle goes outside the sources. Docker builds set DIM_BUILD_DIR.
+const outDir = join(process.env.DIM_BUILD_DIR || fileURLToPath(new URL("../../.cache", import.meta.url)), "app-sandbox/frontend/dist");
+
 export default defineConfig({
+  build: { outDir, emptyOutDir: true },
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },

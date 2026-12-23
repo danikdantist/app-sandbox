@@ -31,7 +31,7 @@ Needs [Buf](https://buf.build/docs/installation) with `protoc-gen-go`, `protoc-g
 ```sh
 task gen     # buf generate from proto/
 task test    # gen, lint, Go and Rust tests, frontend tests and build
-task build   # gen, then both binaries and frontend/dist
+task build   # gen, then both binaries and the frontend bundle
 task lint    # module boundaries (depguard) and clippy
 ```
 
@@ -53,3 +53,6 @@ at Vite start or build. `GET /healthz` and `GET /readyz` are on the backend addr
 
 The application is not meant for the production server. Temporarily it may run there to check near-production
 conditions (decision 24); remove it with `scripts/app.sh remove app-sandbox` when real applications arrive.
+
+Build output goes to `${DIM_BUILD_DIR:-../.cache}/app-sandbox/<component>/`, not into this repository.
+

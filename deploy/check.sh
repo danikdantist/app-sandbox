@@ -35,7 +35,7 @@ app_check() {
   local out prefix
   for prefix in /api/go /api/rust; do
     if out="$(DIM_WS_CLIENT="$INFRA_DIR/scripts/lib/ws-client.mjs" WS_HOST="$(value WS_HOST)" APP_HOST="$APP_HOST" \
-      CA_FILE="$INFRA_DIR/build/caddy-root.crt" TOKEN="$E2E_TOKEN" node "$APP_DIR/ws-toast.mjs" "$prefix" 2>&1)"; then
+      CA_FILE="$WORK_DIR/caddy-root.crt" TOKEN="$E2E_TOKEN" node "$APP_DIR/ws-toast.mjs" "$prefix" 2>&1)"; then
       pass "toast sent through $prefix arrives on the WebSocket ($out)"
     else
       failed "toast through $prefix: $out"
@@ -50,9 +50,9 @@ app_check() {
     fi
   done
 
-  rm -f "$INFRA_DIR/build/sandbox-rust"
-  export_files "$(image sandbox-rust)" /sandbox-rust "$INFRA_DIR/build/sandbox-rust"
-  check_static_binary sandbox-rust "$INFRA_DIR/build/sandbox-rust"
+  rm -f "$WORK_DIR/sandbox-rust"
+  export_files "$(image sandbox-rust)" /sandbox-rust "$WORK_DIR/sandbox-rust"
+  check_static_binary sandbox-rust "$WORK_DIR/sandbox-rust"
 
   if [ -n "$(find "$APP_WEB_DIR" -name '*.map')" ] || grep -rqF "sourceMappingURL" "$APP_WEB_DIR"; then
     failed "sandbox files carry source maps"

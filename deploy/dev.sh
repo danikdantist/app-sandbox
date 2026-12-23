@@ -5,6 +5,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+out="${DIM_BUILD_DIR:-$(cd .. && pwd)/.cache}/app-sandbox"
+
 pids=()
 cleanup() {
   trap - INT TERM EXIT
@@ -49,6 +51,7 @@ run backend-rust env \
   SSO_ISSUER="$DIM_SSO_ISSUER" SSO_JWKS_URL="$DIM_SSO_JWKS_URL" \
   WS_COMMON_GRPC_URL="$DIM_WS_GRPC_URL" WS_TOPIC_HMAC_SECRET="$DIM_TOPIC_SECRET" \
   SANDBOX_DATABASE_URL="$DIM_DATABASE_URL" \
+  CARGO_TARGET_DIR="$out/backend-rust" \
   cargo run --bin sandbox-rust
 run frontend npm run dev -- --port 15173 --strictPort
 
