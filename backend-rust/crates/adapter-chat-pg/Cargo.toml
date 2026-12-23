@@ -1,0 +1,17 @@
+[package]
+name = "adapter-chat-pg"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+dim-auth.workspace = true
+module-chat.workspace = true
+sqlx.workspace = true
+
+[dev-dependencies]
+platform-db.workspace = true
+tokio.workspace = true
+uuid.workspace = true

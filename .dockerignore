@@ -1,0 +1,8 @@
+**/node_modules
+**/dist
+**/bin
+**/*.tsbuildinfo
+backend-go/gen
+frontend/src/gen
+.git
+**/.DS_Store

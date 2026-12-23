@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package sandbox.relay.v1;
+
+option go_package = "dim/app-sandbox-backend/gen/sandbox/relay/v1;relayv1";
+
+// Relay asks the sibling backend (Go <-> Rust) over internal gRPC and returns a combined greeting.
+service Relay {
+  // AskPeer calls Hello.Greet on the peer backend and wraps its answer.
+  rpc AskPeer(AskPeerRequest) returns (AskPeerResponse);
+}
+
+message AskPeerRequest {}
+
+message AskPeerResponse {
+  // Full combined message, e.g. "Привет, я Go, который попросил Rust: Привет, я Rust, сейчас 22:41:07".
+  string message = 1;
+  // Raw greeting returned by the peer backend.
+  string peer_message = 2;
+}

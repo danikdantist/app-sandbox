@@ -1,0 +1,11 @@
+[package]
+name = "sandbox-proto"
+version = "0.1.0"
+edition = "2021"
+description = "Generated protobuf messages and Connect/gRPC service stubs for app-sandbox"
+
+[dependencies]
+buffa = { version = "0.9", features = ["json"] }
+buffa-types = { version = "0.9", features = ["json"] }
+connectrpc = { version = "0.9", default-features = false, features = ["json"] }
+serde = { version = "1", features = ["derive"] }

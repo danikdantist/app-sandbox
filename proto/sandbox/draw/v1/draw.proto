@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+package sandbox.draw.v1;
+
+option go_package = "dim/app-sandbox-backend/gen/sandbox/draw/v1;drawv1";
+
+// The shared drawing board speaks commands and events over the fast transport (dim.fast.v1.Envelope).
+// A command is an intent of one client, an event is a fact the server announces. Stroke bytes use the
+// compact binary format described in docs/fast-transport.md; protobuf only carries them.
+//
+// Fast lane (no envelope): the client sends a raw draft stroke, the server relays `player_id u16 | stroke` to
+// the other players.
+
+// JoinCmd enters the board. The answer is a SnapshotEvt.
+message JoinCmd {}
+
+// CommitStrokeCmd saves a finished stroke (status "full"). The answer is the StrokeCommittedEvt of that stroke.
+message CommitStrokeCmd {
+  bytes stroke = 1;
+}
+
+// SnapshotEvt is everything a new player needs to see the board as the others see it.
+message SnapshotEvt {
+  uint32 player_id = 1;
+  uint32 online = 2;
+  // Packed strokes in the order the server accepted them.
+  repeated bytes strokes = 3;
+}
+
+// StrokeCommittedEvt announces a finished stroke to every player, its author included.
+message StrokeCommittedEvt {
+  uint32 player_id = 1;
+  bytes stroke = 2;
+}
+
+// OnlineEvt announces how many players are on the board.
+message OnlineEvt {
+  uint32 count = 1;
+}

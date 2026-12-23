@@ -1,0 +1,51 @@
+syntax = "proto3";
+
+package sandbox.wscommon.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "dim/app-sandbox-backend/gen/sandbox/wscommon/v1;wscommonv1";
+
+// WsCommon exercises the shared pipe: Echo via SendToUser, EchoMany via Broadcast, lab presence ticket.
+service WsCommon {
+  // Echo pushes an echo event to the caller's sockets through ws-common SendToUser.
+  rpc Echo(EchoRequest) returns (EchoResponse);
+  // EchoMany pushes the same echo to the listed users through Broadcast (who is on /ws-common).
+  rpc EchoMany(EchoManyRequest) returns (EchoManyResponse);
+  // AuthorizeLab returns an HMAC ticket for presence:sandbox:wscommon:lab.
+  rpc AuthorizeLab(AuthorizeLabRequest) returns (AuthorizeLabResponse);
+}
+
+message EchoRequest {}
+
+message EchoResponse {
+  // True when at least one open socket of the caller received the echo.
+  bool delivered = 1;
+}
+
+message EchoManyRequest {
+  // User ids currently on the lab page (from presence). Empty means nobody.
+  repeated string user_ids = 1;
+}
+
+message EchoManyResponse {
+  uint32 delivered_users = 1;
+}
+
+message AuthorizeLabRequest {
+  // Welcome session_id of the browser tab that will Subscribe.
+  string session_id = 1;
+}
+
+message AuthorizeLabResponse {
+  bytes ticket = 1;
+  int64 exp_unix = 2;
+}
+
+// EchoEvent is the payload of the "echo" event on the user topic.
+message EchoEvent {
+  string text = 1;
+  // Which backend issued the push, e.g. "Go".
+  string via = 2;
+  google.protobuf.Timestamp sent_at = 3;
+}

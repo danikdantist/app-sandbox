@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package sandbox.hello.v1;
+
+option go_package = "dim/app-sandbox-backend/gen/sandbox/hello/v1;hellov1";
+
+// Hello greets the caller with the backend name and the current time.
+service Hello {
+  // Greet returns a short greeting from this backend.
+  rpc Greet(GreetRequest) returns (GreetResponse);
+}
+
+message GreetRequest {}
+
+message GreetResponse {
+  // Full greeting, for example "Привет, я Go, сейчас 22:41:07".
+  string message = 1;
+}

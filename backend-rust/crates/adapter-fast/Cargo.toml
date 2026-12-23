@@ -1,0 +1,13 @@
+[package]
+name = "adapter-fast"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+buffa.workspace = true
+buffa-types.workspace = true
+dim-fast.workspace = true
+module-draw.workspace = true
+sandbox-proto.workspace = true
+tokio.workspace = true

@@ -1,0 +1,91 @@
+version: "3"
+
+# App sandbox tasks. Run from app-sandbox. Dev servers are started by infra: `task dev` there.
+# Buf and the protoc plugins must be on PATH for gen (and therefore for test/build).
+tasks:
+  gen:
+    desc: Generate Go, Rust, and TypeScript code from app-sandbox/proto
+    dir: proto
+    cmds:
+      - buf generate
+
+  test:
+    desc: Regenerate contracts, lint and test Go + Rust backends and shared Rust libs, test and build frontend
+    deps: [gen]
+    cmds:
+      - task: lint
+      - task: libs-rust-test
+      - task: backend-test
+      - task: backend-rust-test
+      - task: frontend-test
+      - task: frontend-build
+
+  lint:
+    desc: Lint Go backend (module boundaries) and Rust backend (clippy -D warnings)
+    cmds:
+      - task: backend-lint
+      - task: backend-rust-lint
+
+  backend-lint:
+    desc: Run golangci-lint at a pinned version (no global install); depguard enforces the module boundaries
+    dir: backend-go
+    cmds:
+      - go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run ./...
+
+  backend-rust-lint:
+    desc: Run clippy across the Rust workspace with warnings denied
+    dir: backend-rust
+    cmds:
+      - cargo clippy --workspace --all-targets -- -D warnings
+
+  libs-rust-test:
+    desc: Test the shared Rust platform libraries (dim-auth-rust, dim-ws-rust, dim-fast-rust)
+    cmds:
+      - cd ../dim-platform/libs/dim-auth-rust && cargo test
+      - cd ../dim-platform/libs/dim-ws-rust && cargo test
+      - cd ../dim-platform/libs/dim-fast-rust && cargo test
+
+  backend-test:
+    desc: Vet and test the Go backend with the race detector; Postgres contract tests use TEST_DATABASE_URL
+    dir: backend-go
+    vars:
+      # Admin connection of the local infra. The tests create and drop their own databases here.
+      TEST_DATABASE_URL: postgres://dim:dim@127.0.0.1:55432/postgres?sslmode=disable
+    env:
+      SANDBOX_TEST_DATABASE_URL: '{{.TEST_DATABASE_URL}}'
+    cmds:
+      - go vet ./...
+      - go test -race ./...
+
+  backend-rust-test:
+    desc: Test the Rust workspace; Postgres contract tests use TEST_DATABASE_URL
+    dir: backend-rust
+    vars:
+      TEST_DATABASE_URL: postgres://dim:dim@127.0.0.1:55432/postgres?sslmode=disable
+    env:
+      SANDBOX_TEST_DATABASE_URL: '{{.TEST_DATABASE_URL}}'
+    cmds:
+      - cargo test --workspace
+
+  frontend-test:
+    desc: Run the frontend unit tests (Vitest)
+    dir: frontend
+    cmds:
+      - npm ci
+      - npm test
+
+  frontend-build:
+    desc: Install dependencies and build the frontend into frontend/dist
+    dir: frontend
+    cmds:
+      - npm ci
+      - npm run build
+
+  build:
+    desc: Regenerate contracts, then build both backend binaries (Go & Rust) and the frontend dist
+    deps: [gen]
+    cmds:
+      - mkdir -p backend-go/bin
+      - cd backend-go && go build -o bin/sandbox ./cmd/sandbox
+      - cd backend-rust && cargo build --release --bin sandbox-rust
+      - task: frontend-build

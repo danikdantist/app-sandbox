@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Песочница Dim</title>
+    <script>
+      // Set the theme before rendering so the page does not flash the wrong background.
+      // The key and the rule match src/theme/theme.ts: unset means the system theme.
+      (function () {
+        try {
+          var mode = localStorage.getItem("dim-sandbox-theme");
+          var prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+          var dark = mode === "dark" || (mode !== "light" && prefersDark);
+          document.documentElement.classList.toggle("dark", dark);
+          document.documentElement.style.colorScheme = dark ? "dark" : "light";
+        } catch (error) {
+          // localStorage may be unavailable: the light theme from CSS stays in place.
+        }
+      })();
+    </script>
+    <style>
+      /* Loading screens. This block is the same in core-services/sso/ui and app-sandbox/frontend:
+         keep them in step. It is inline so the first paint already has the colors and the spinner.
+         The colors are the theme tokens of styles.css, written out because the stylesheet may not be there yet. */
+      html { background: oklch(0.985 0 0); color-scheme: light; }
+      html.dark { background: oklch(0.12 0.01 265); color-scheme: dark; }
+      body { margin: 0; font-family: Inter, system-ui, sans-serif; }
+      .dim-loader {
+        display: flex; min-height: 100dvh; align-items: center; justify-content: center;
+        gap: 0.75rem; font-size: 0.875rem; color: oklch(0.5 0 0);
+      }
+      html.dark .dim-loader { color: oklch(0.65 0 0); }
+      .dim-spinner {
+        width: 1.25rem; height: 1.25rem; flex: none; border-radius: 9999px;
+        border: 2px solid currentColor; border-right-color: transparent;
+        animation: dim-spin 0.8s linear infinite;
+      }
+      /* Inside the app a loader fades in only after a short wait, so quick loads do not flash. */
+      .dim-fade-in { animation: dim-fade-in 0.2s ease-out 0.2s both; }
+      @keyframes dim-spin { to { transform: rotate(360deg); } }
+      @keyframes dim-fade-in { from { opacity: 0; } to { opacity: 1; } }
+      @media (prefers-reduced-motion: reduce) {
+        .dim-spinner { animation-duration: 2.4s; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"><div class="dim-loader" role="status"><span class="dim-spinner" aria-hidden="true"></span><span>Загружаем…</span></div></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

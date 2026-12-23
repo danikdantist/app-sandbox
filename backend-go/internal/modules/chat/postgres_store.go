@@ -1,0 +1,284 @@
+package chat
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"dim/app-sandbox-backend/internal/platform/auth"
+)
+
+// PostgresStore is the production Store.
+type PostgresStore struct {
+	pool *pgxpool.Pool
+}
+
+// NewPostgresStore wraps an open pool (migrations already applied).
+func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore {
+	return &PostgresStore{pool: pool}
+}
+
+func (s *PostgresStore) ListRooms(ctx context.Context) ([]Room, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id::text, kind, coalesce(title, ''), coalesce(pair_key, ''), created_by, created_at
+		FROM chat_rooms WHERE kind = 'room' ORDER BY created_at ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanRooms(rows)
+}
+
+func (s *PostgresStore) CreateRoom(ctx context.Context, room Room) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO chat_rooms (id, kind, title, pair_key, created_by, created_at)
+		VALUES ($1::uuid, 'room', $2, NULL, $3, $4)`,
+		room.ID(), room.Title(), room.CreatedBy(), room.CreatedAt())
+	return err
+}
+
+// ListDMs returns the DMs of userID with all their members. One query reads the rooms and aggregates the members,
+// so the cost does not grow with the number of DMs.
+func (s *PostgresStore) ListDMs(ctx context.Context, userID auth.UserID) ([]Room, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT r.id::text, r.kind, coalesce(r.title, ''), coalesce(r.pair_key, ''), r.created_by, r.created_at,
+		       array_agg(m.user_id ORDER BY m.user_id)
+		FROM chat_rooms r
+		INNER JOIN chat_dm_members mine ON mine.room_id = r.id AND mine.user_id = $1
+		INNER JOIN chat_dm_members m ON m.room_id = r.id
+		WHERE r.kind = 'dm'
+		GROUP BY r.id
+		ORDER BY r.created_at ASC`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]Room, 0)
+	for rows.Next() {
+		var (
+			id, kind, title, pairKey string
+			createdBy                auth.UserID
+			createdAt                time.Time
+			members                  []string
+		)
+		if err := rows.Scan(&id, &kind, &title, &pairKey, &createdBy, &createdAt, &members); err != nil {
+			return nil, err
+		}
+		room := RestoreRoom(RoomID(id), RoomKind(kind), Title(title), pairKey, createdBy, createdAt)
+		out = append(out, room.withMembers(toUserIDs(members)))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func toUserIDs(raw []string) Members {
+	out := make(Members, 0, len(raw))
+	for _, id := range raw {
+		out = append(out, auth.UserID(id))
+	}
+	return out
+}
+
+func (s *PostgresStore) FindDMByPair(ctx context.Context, pairKey string) (Room, error) {
+	row := s.pool.QueryRow(ctx, `
+		SELECT id::text, kind, coalesce(title, ''), coalesce(pair_key, ''), created_by, created_at
+		FROM chat_rooms WHERE kind = 'dm' AND pair_key = $1`, pairKey)
+	r, err := scanRoom(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Room{}, ErrNotFound
+	}
+	if err != nil {
+		return Room{}, err
+	}
+	return s.withDMMembers(ctx, r)
+}
+
+func (s *PostgresStore) CreateDM(ctx context.Context, room Room) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO chat_rooms (id, kind, title, pair_key, created_by, created_at)
+		VALUES ($1::uuid, 'dm', NULL, $2, $3, $4)`,
+		room.ID(), room.PairKey(), room.CreatedBy(), room.CreatedAt()); err != nil {
+		return err
+	}
+	for _, uid := range room.Members() {
+		if _, err := tx.Exec(ctx, `INSERT INTO chat_dm_members (room_id, user_id) VALUES ($1::uuid, $2)`, room.ID(), uid); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *PostgresStore) GetRoom(ctx context.Context, id RoomID) (Room, error) {
+	row := s.pool.QueryRow(ctx, `
+		SELECT id::text, kind, coalesce(title, ''), coalesce(pair_key, ''), created_by, created_at
+		FROM chat_rooms WHERE id = $1::uuid`, id)
+	r, err := scanRoom(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Room{}, ErrNotFound
+	}
+	if err != nil {
+		return Room{}, err
+	}
+	if r.IsDM() {
+		return s.withDMMembers(ctx, r)
+	}
+	return r, nil
+}
+
+// withDMMembers loads the members of a DM room.
+func (s *PostgresStore) withDMMembers(ctx context.Context, r Room) (Room, error) {
+	members, err := s.dmMembers(ctx, r.ID())
+	if err != nil {
+		return Room{}, err
+	}
+	return r.withMembers(members), nil
+}
+
+func (s *PostgresStore) InsertMessage(ctx context.Context, msg Message) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO chat_messages (id, room_id, author_id, body, created_at)
+		VALUES ($1::uuid, $2::uuid, $3, $4, $5)`,
+		msg.ID(), msg.RoomID(), msg.AuthorID(), msg.Body(), msg.CreatedAt())
+	return err
+}
+
+func (s *PostgresStore) ListMessages(ctx context.Context, roomID RoomID, before Cursor, limit int) ([]Message, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	var rows pgx.Rows
+	var err error
+	beforeID, hasCursor := before.Before()
+	if !hasCursor {
+		rows, err = s.pool.Query(ctx, `
+			SELECT id::text, room_id::text, author_id, body, created_at
+			FROM chat_messages
+			WHERE room_id = $1::uuid
+			ORDER BY created_at DESC, id DESC
+			LIMIT $2`, roomID, limit)
+	} else {
+		rows, err = s.pool.Query(ctx, `
+			SELECT m.id::text, m.room_id::text, m.author_id, m.body, m.created_at
+			FROM chat_messages m
+			INNER JOIN chat_messages b ON b.id = $2::uuid AND b.room_id = $1::uuid
+			WHERE m.room_id = $1::uuid
+			  AND (m.created_at, m.id) < (b.created_at, b.id)
+			ORDER BY m.created_at DESC, m.id DESC
+			LIMIT $3`, roomID, beforeID, limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]Message, 0)
+	for rows.Next() {
+		var (
+			id, room  string
+			author    auth.UserID
+			body      Body
+			createdAt time.Time
+		)
+		if err := rows.Scan(&id, &room, &author, &body, &createdAt); err != nil {
+			return nil, err
+		}
+		out = append(out, NewMessage(MessageID(id), RoomID(room), author, body, createdAt))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, nil
+}
+
+func (s *PostgresStore) dmMembers(ctx context.Context, roomID RoomID) (Members, error) {
+	rows, err := s.pool.Query(ctx, `SELECT user_id FROM chat_dm_members WHERE room_id = $1::uuid ORDER BY user_id`, roomID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out Members
+	for rows.Next() {
+		var uid auth.UserID
+		if err := rows.Scan(&uid); err != nil {
+			return nil, err
+		}
+		out = append(out, uid)
+	}
+	return out, rows.Err()
+}
+
+type scannable interface {
+	Scan(dest ...any) error
+}
+
+func scanRoom(row scannable) (Room, error) {
+	var (
+		id, kind, title, pairKey string
+		createdBy                auth.UserID
+		createdAt                time.Time
+	)
+	if err := row.Scan(&id, &kind, &title, &pairKey, &createdBy, &createdAt); err != nil {
+		return Room{}, err
+	}
+	return RestoreRoom(RoomID(id), RoomKind(kind), Title(title), pairKey, createdBy, createdAt), nil
+}
+
+func scanRooms(rows pgx.Rows) ([]Room, error) {
+	out := make([]Room, 0)
+	for rows.Next() {
+		r, err := scanRoom(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Nicknames returns the nicknames of the listed users that have one, in one query.
+func (s *PostgresStore) Nicknames(ctx context.Context, userIDs []auth.UserID) (map[auth.UserID]Nickname, error) {
+	out := make(map[auth.UserID]Nickname, len(userIDs))
+	if len(userIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT user_id, nickname FROM chat_nicknames WHERE user_id = ANY($1)`, userIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var userID auth.UserID
+		var nickname Nickname
+		if err := rows.Scan(&userID, &nickname); err != nil {
+			return nil, err
+		}
+		out[userID] = nickname
+	}
+	return out, rows.Err()
+}
+
+// SetNickname upserts the nickname of userID.
+func (s *PostgresStore) SetNickname(ctx context.Context, userID auth.UserID, nickname Nickname) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO chat_nicknames (user_id, nickname, updated_at)
+		VALUES ($1, $2, now())
+		ON CONFLICT (user_id) DO UPDATE SET nickname = EXCLUDED.nickname, updated_at = EXCLUDED.updated_at`,
+		userID, nickname)
+	return err
+}

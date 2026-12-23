@@ -1,0 +1,6 @@
+# Applies to every Cargo project under ~/dev/dim (Cargo reads configs from parent directories).
+# Intermediate artifacts (deps, incremental, build scripts) live outside the workspace,
+# so editors and agents never index them. Final binaries stay in each project's target/,
+# which Makefiles and scripts rely on (target/debug/<bin>, target/release/<bin>).
+[build]
+build-dir = "{cargo-cache-home}/build/{workspace-path-hash}"

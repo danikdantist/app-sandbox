@@ -1,0 +1,20 @@
+[package]
+name = "adapter-push"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+adapter-chatwire.workspace = true
+async-trait.workspace = true
+buffa.workspace = true
+buffa-types.workspace = true
+chrono.workspace = true
+dim-auth.workspace = true
+dim-ws.workspace = true
+module-chat.workspace = true
+module-notify.workspace = true
+module-room.workspace = true
+module-wscommon.workspace = true
+platform-session.workspace = true
+sandbox-proto.workspace = true

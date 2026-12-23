@@ -1,0 +1,56 @@
+[package]
+name = "sandbox-app"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sandbox-rust"
+path = "src/main.rs"
+
+[features]
+# Optional allocator for measurements (tests/alloc_bench.rs); production builds keep the system allocator.
+mimalloc = ["dep:mimalloc"]
+
+[dependencies]
+mimalloc = { version = "0.1", optional = true }
+adapter-chat-pg.workspace = true
+adapter-fast.workspace = true
+adapter-peer.workspace = true
+adapter-push.workspace = true
+axum.workspace = true
+connectrpc.workspace = true
+dim-auth.workspace = true
+dim-fast.workspace = true
+dim-ws.workspace = true
+http.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+module-chat.workspace = true
+module-draw.workspace = true
+module-hello.workspace = true
+module-notify.workspace = true
+module-relay.workspace = true
+module-room.workspace = true
+module-wscommon.workspace = true
+platform-db.workspace = true
+sandbox-api.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tower.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+base64 = "0.22"
+buffa.workspace = true
+chrono.workspace = true
+futures-util = "0.3"
+p256 = { version = "0.14", features = ["ecdsa"] }
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+sandbox-proto.workspace = true
+serde_json = "1"
+tokio-tungstenite = "0.29"
+wtransport = { version = "0.7", default-features = false, features = ["quinn", "ring"] }

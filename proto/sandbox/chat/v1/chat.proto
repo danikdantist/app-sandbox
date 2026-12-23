@@ -1,0 +1,155 @@
+syntax = "proto3";
+
+package sandbox.chat.v1;
+
+option go_package = "dim/app-sandbox-backend/gen/sandbox/chat/v1;chatv1";
+
+import "google/protobuf/timestamp.proto";
+
+// Chat is open rooms and 1:1 DMs. History lives in Postgres; delivery goes through ws-common.
+service Chat {
+  rpc ListRooms(ListRoomsRequest) returns (ListRoomsResponse);
+  rpc CreateRoom(CreateRoomRequest) returns (CreateRoomResponse);
+  rpc ListDms(ListDmsRequest) returns (ListDmsResponse);
+  // OpenDm finds or creates the private conversation with other_user_id.
+  rpc OpenDm(OpenDmRequest) returns (OpenDmResponse);
+  // AuthorizeTopic returns an HMAC ticket for Subscribe on the room/dm private or presence topic.
+  rpc AuthorizeTopic(AuthorizeTopicRequest) returns (AuthorizeTopicResponse);
+  rpc ListMessages(ListMessagesRequest) returns (ListMessagesResponse);
+  rpc SendMessage(SendMessageRequest) returns (SendMessageResponse);
+  // GetProfile returns the caller's chat profile. Nickname is empty until the user sets one.
+  rpc GetProfile(GetProfileRequest) returns (GetProfileResponse);
+  // SetNickname sets the caller's nickname, the name shown on their messages in chat.
+  rpc SetNickname(SetNicknameRequest) returns (SetNicknameResponse);
+  // GetProfiles returns the nicknames of many users at once. Unknown users get an empty nickname.
+  rpc GetProfiles(GetProfilesRequest) returns (GetProfilesResponse);
+}
+
+enum RoomKind {
+  ROOM_KIND_UNSPECIFIED = 0;
+  ROOM_KIND_ROOM = 1;
+  ROOM_KIND_DM = 2;
+}
+
+message Conversation {
+  string id = 1;
+  RoomKind kind = 2;
+  // For rooms: the title. For DMs: empty.
+  string title = 3;
+  // For DMs: the other participant. For rooms: empty.
+  string other_user_id = 4;
+  string private_topic = 5;
+  string presence_topic = 6;
+}
+
+// ChatMessage is both the Connect payload and the envelope inside a ws-common "message" event.
+// The message carries only the author id; the nickname comes from GetProfiles.
+message ChatMessage {
+  reserved 4;
+  reserved "display_name";
+  string id = 1;
+  string room_id = 2;
+  string author_id = 3;
+  string body = 5;
+  google.protobuf.Timestamp sent_at = 6;
+}
+
+// DmNotice is pushed to the recipient's personal user channel (event "chat_dm")
+// so a toast can appear even before they open the DM thread.
+message DmNotice {
+  string room_id = 1;
+  string from_user_id = 2;
+  string display_name = 3;
+  string preview = 4;
+  google.protobuf.Timestamp sent_at = 5;
+}
+
+message ListRoomsRequest {}
+
+message ListRoomsResponse {
+  repeated Conversation rooms = 1;
+}
+
+message CreateRoomRequest {
+  string title = 1;
+}
+
+message CreateRoomResponse {
+  Conversation room = 1;
+}
+
+message ListDmsRequest {}
+
+message ListDmsResponse {
+  repeated Conversation dms = 1;
+}
+
+message OpenDmRequest {
+  string other_user_id = 1;
+}
+
+message OpenDmResponse {
+  Conversation dm = 1;
+}
+
+message AuthorizeTopicRequest {
+  string topic = 1;
+  string session_id = 2;
+}
+
+message AuthorizeTopicResponse {
+  bytes ticket = 1;
+  int64 exp_unix = 2;
+}
+
+message ListMessagesRequest {
+  string room_id = 1;
+  // When set, returns messages strictly older than this id (for scroll-back / reconnect).
+  string before_id = 2;
+  uint32 limit = 3;
+}
+
+message ListMessagesResponse {
+  repeated ChatMessage messages = 1;
+}
+
+// The author's name comes from the server-side nickname, never from the client.
+message SendMessageRequest {
+  reserved 3;
+  reserved "display_name";
+  string room_id = 1;
+  string body = 2;
+}
+
+message SendMessageResponse {
+  ChatMessage message = 1;
+  bool delivered = 2;
+}
+
+// Profile is the chat-owned view of one user. It is separate from the SSO name.
+message Profile {
+  string user_id = 1;
+  string nickname = 2;
+}
+
+message GetProfileRequest {}
+
+message GetProfileResponse {
+  Profile profile = 1;
+}
+
+message SetNicknameRequest {
+  string nickname = 1;
+}
+
+message SetNicknameResponse {
+  Profile profile = 1;
+}
+
+message GetProfilesRequest {
+  repeated string user_ids = 1;
+}
+
+message GetProfilesResponse {
+  repeated Profile profiles = 1;
+}

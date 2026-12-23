@@ -1,0 +1,2 @@
+# Build context is app-sandbox/; this file is unused when -f backend-go/Dockerfile.
+bin/

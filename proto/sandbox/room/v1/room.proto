@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+package sandbox.room.v1;
+
+option go_package = "dim/app-sandbox-backend/gen/sandbox/room/v1;roomv1";
+
+// Room issues tickets for the demo topic and publishes short messages into it.
+service Room {
+  // AuthorizeTopic returns an HMAC ticket for Subscribe on ws-common.
+  // The topic must be the demo room; the session_id must be the Welcome of this browser tab.
+  rpc AuthorizeTopic(AuthorizeTopicRequest) returns (AuthorizeTopicResponse);
+  // PublishDemo pushes a toast-like message to private:sandbox:demo:room through ws-common.
+  rpc PublishDemo(PublishDemoRequest) returns (PublishDemoResponse);
+  // PublishLobby pushes a toast-like message to public:sandbox:demo:lobby.
+  rpc PublishLobby(PublishDemoRequest) returns (PublishDemoResponse);
+}
+
+message AuthorizeTopicRequest {
+  string topic = 1;
+  string session_id = 2;
+}
+
+message AuthorizeTopicResponse {
+  // Opaque bytes for Subscribe.params (canonical payload || HMAC-SHA256).
+  bytes ticket = 1;
+  int64 exp_unix = 2;
+}
+
+message PublishDemoRequest {}
+
+message PublishDemoResponse {
+  bool delivered = 1;
+}

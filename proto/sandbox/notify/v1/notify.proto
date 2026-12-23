@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package sandbox.notify.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "dim/app-sandbox-backend/gen/sandbox/notify/v1;notifyv1";
+
+// Notify sends short messages to the open browser tabs of the caller.
+service Notify {
+  // SendToast pushes one Toast to the caller through ws-common. The reply says whether a tab was online.
+  rpc SendToast(SendToastRequest) returns (SendToastResponse);
+}
+
+message SendToastRequest {}
+
+message SendToastResponse {
+  // True when at least one open socket of the caller received the toast.
+  bool delivered = 1;
+}
+
+// Toast is the payload of the "notify" event, carried inside a dim.rt.v1.Envelope
+// with type "sandbox.notify.v1.Toast".
+message Toast {
+  string text = 1;
+  google.protobuf.Timestamp sent_at = 2;
+}

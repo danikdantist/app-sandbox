@@ -1,0 +1,80 @@
+# Module boundaries and the usual checks. Run with `task backend-lint` from app-sandbox.
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - depguard
+    - errcheck
+    - govet
+    - ineffassign
+    - misspell
+    - staticcheck
+    - unused
+  settings:
+    depguard:
+      rules:
+        # A module is one domain. It does not reach into another module, the HTTP layer, the server, Connect, the
+        # ws-common client or the fast transport: the composition root hands it ready ports.
+        modules:
+          files:
+            - "**/internal/modules/**"
+          deny:
+            - pkg: dim/app-sandbox-backend/internal/modules
+              desc: a module must not import another module
+            - pkg: dim/app-sandbox-backend/internal/api
+              desc: the HTTP layer depends on modules, not the other way round
+            - pkg: dim/app-sandbox-backend/internal/server
+              desc: the server mounts modules, modules do not know it
+            - pkg: connectrpc.com/connect
+              desc: the transport belongs to internal/api
+            - pkg: dim/ws
+              desc: ws-common access goes through the ports the module declares
+            - pkg: dim/fast
+              desc: the fast transport belongs to internal/adapters/fast, a module sees only its own peer and event types
+            - pkg: dim/app-sandbox-backend/internal/adapters
+              desc: a module declares its ports, adapters implement them
+        # No module builds protobuf messages: the adapters encode them.
+        domain-values:
+          files:
+            - "**/internal/modules/**"
+          deny:
+            - pkg: google.golang.org/protobuf
+              desc: protobuf is the wire format; the adapters in internal/adapters encode it
+            - pkg: dim/app-sandbox-backend/gen
+              desc: generated wire types belong to the adapters
+        # Adapters translate between the domain and the outside world. They implement module ports and never
+        # reach into the HTTP layer or the server that mounts it.
+        adapters:
+          files:
+            - "**/internal/adapters/**"
+          deny:
+            - pkg: dim/app-sandbox-backend/internal/api
+              desc: adapters are used by the HTTP layer, not the other way round
+            - pkg: dim/app-sandbox-backend/internal/server
+              desc: the server mounts the HTTP layer, adapters do not know it
+        # Platform code (auth, db) is a leaf: it does not know about the domain or the transport.
+        platform:
+          files:
+            - "**/internal/platform/**"
+          deny:
+            - pkg: dim/app-sandbox-backend/internal/modules
+              desc: platform code does not know the domain
+            - pkg: dim/app-sandbox-backend/internal/api
+              desc: platform code does not know the transport
+            - pkg: dim/app-sandbox-backend/internal/server
+              desc: platform code does not know the server
+        # The HTTP layer maps requests to modules. It does not open the database or wire the server.
+        api:
+          files:
+            - "**/internal/api/**"
+          deny:
+            - pkg: dim/app-sandbox-backend/internal/platform/db
+              desc: the HTTP layer gets its data through modules, not SQL
+            - pkg: dim/app-sandbox-backend/internal/server
+              desc: the server imports the HTTP layer, not the other way round
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
