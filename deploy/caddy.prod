@@ -1,0 +1,29 @@
+# Production routes of app-sandbox. The files come from /srv/app-sandbox (the sandbox-web image).
+{$SANDBOX_HOST} {
+	import security
+	import access_log
+
+	handle_path /api/go/* {
+		reverse_proxy sandbox:8100
+	}
+
+	handle_path /api/rust/* {
+		reverse_proxy sandbox-rust:8102
+	}
+
+	# The page settings. The files are the same in every environment; the SSO address comes from here.
+	handle /config.json {
+		header Content-Type application/json
+		header Cache-Control no-store
+		respond `{"ssoIssuer":"https://{$SSO_HOST}","wsUrl":"wss://{$WS_HOST}/ws"}`
+	}
+
+	# Vite names the bundles by content hash, so they can be cached forever.
+	# The client routes (/, /callback, ...) all return index.html.
+	handle {
+		root * /srv/app-sandbox
+		header /assets/* Cache-Control "public, max-age=31536000, immutable"
+		try_files {path} /index.html
+		file_server
+	}
+}

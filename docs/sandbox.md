@@ -2,8 +2,8 @@
 
 Приложение, на котором обкатываем все технологии платформы: SSO, Connect RPC, вызовы между Go и Rust, свой WebSocket, `ws-common`, протокол реального времени, Postgres, Redis, тонкие образы.
 
-- Отдельный репозиторий `app-sandbox`.
-- На продовый сервер не деплоится и в его сборке не участвует. Живёт локально (и при желании на отдельном стенде).
+- Отдельный репозиторий `app-sandbox`, клонируется рядом с `dim-platform` и `dim-infra`.
+- Для прода не предназначено. Временное исключение (решение 24): можно выкатить для проверки на околопродовых условиях; `deploy/` описывает и прод-часть.
 - Бойлерплейты потом вырезаются отсюда.
 
 ## Состав
@@ -20,7 +20,8 @@ app-sandbox/
     sandbox/room/v1/room.proto          Room: билеты private/presence, PublishDemo, PublishLobby
     sandbox/chat/v1/chat.proto          чат: открытые комнаты + ЛС, ники, история в Postgres, доставка через ws-common
     sandbox/wscommon/v1/wscommon.proto  эхо через ws-common
-  docker-compose.dev.yml
+    sandbox/draw/v1/draw.proto          Draw: команды и события общей доски
+  deploy/                             описание для инфраструктуры (dim-infra/docs/deploy-contract.md)
   Taskfile.yml
 ```
 
@@ -63,7 +64,7 @@ app-sandbox/
 | Каналы | карточка `Room`: private + ticket + `client-typing`, public lobby, presence |
 ### `/ws-common` — проверка ws-common
 
-Сокет к `ws.localhost`, протокол `dim.rt.v1` в объёме `ws-common` ([realtime-protocol.md](realtime-protocol.md#кто-говорит-этим-протоколом)). Лента в виде чата, куда падает всё, что пришло и ушло.
+Сокет к `ws.localhost`, протокол `dim.rt.v1` в объёме `ws-common` ([realtime-protocol.md](../../dim-platform/docs/realtime-protocol.md#кто-говорит-этим-протоколом)). Лента в виде чата, куда падает всё, что пришло и ушло.
 
 | Кнопка | Что происходит | Что в ленте |
 |---|---|---|
@@ -98,7 +99,7 @@ app-sandbox/
 
 ### `/draw` — общая рисовалка
 
-Один холст 1600×1000 на всех вошедших. Рисуют мышью, пером, пальцем; штрих другого игрока виден, пока он ещё рисует. Транспорт — быстрый ([fast-transport.md](fast-transport.md)): WebTransport, а если он не открылся за 1,5 с, WebSocket.
+Один холст 1600×1000 на всех вошедших. Рисуют мышью, пером, пальцем; штрих другого игрока виден, пока он ещё рисует. Транспорт — быстрый ([fast-transport.md](../../dim-platform/docs/fast-transport.md)): WebTransport, а если он не открылся за 1,5 с, WebSocket.
 
 | Элемент | Что делает |
 |---|---|
@@ -142,6 +143,7 @@ internal/
   modules/
     hello              Hello
     notify             Notify, порт Toaster объявлен в модуле
+    relay              запрос соседнего бэкенда, порт Greeter
     room               demo-каналы, билеты, порт Publisher
     chat               комнаты + ЛС, история в Postgres, порты LinePublisher и DMNotifier
     wscommon           эхо через ws-common, порт Pusher
@@ -157,7 +159,7 @@ test/
   contract             один набор сценариев для store (Memory и Postgres)
 ```
 
-Клиент трубы — общий модуль `dim/ws` (`libs/dim-ws`), не `internal/platform/push`. Модули не импортируют `dim/ws`, `dim/fast` и protobuf: их порты принимают доменные типы, а `internal/adapters` переводит их в сообщения.
+Клиент трубы — общий модуль `dim/ws` (`dim-platform/libs/dim-ws`), не `internal/platform/push`. Модули не импортируют `dim/ws`, `dim/fast` и protobuf: их порты принимают доменные типы, а `internal/adapters` переводит их в сообщения.
 
 ### Правила
 
@@ -168,7 +170,7 @@ test/
 5. **Модуль владеет своими данными.** Свои таблицы (префикс `chat_`), свои топики (`private:sandbox:chat:…` / `dm:…`). Чужие не читает.
 6. **Транспорт отдельно от логики.** Connect-обработчик только разбирает вход, зовёт модуль и упаковывает ответ.
 7. **Контракт модуля описан в proto.** Connect-методы и payload событий топиков. Go и TypeScript получают типы из одного источника.
-8. **Тест модуля идёт через его публичный интерфейс.** Через Connect, как настоящий клиент ([build-test-deploy.md](build-test-deploy.md#тесты)).
+8. **Тест модуля идёт через его публичный интерфейс.** Через Connect, как настоящий клиент ([build-test-deploy.md](../../dim-platform/docs/build-test-deploy.md#тесты)).
 9. **Правило знает владелец.** Модуль отвечает на вопрос («можно ли этому пользователю», «какой топик у комнаты»), а не отдаёт поля наружу. Перевод в proto делает `internal/api` и `internal/adapters`, без правил. Конструктор модуля проверяет обязательные зависимости и возвращает ошибку, если их нет.
 
 ### Как граница закрепляется в коде
@@ -177,7 +179,7 @@ test/
 |---|---|
 | Rust | workspace: `platform-*` и каждый модуль — отдельный crate. Чего нет в `pub` и в `[dependencies]`, того модуль не видит, это проверяет компилятор |
 | Go | пакет на модуль в `internal/modules/<имя>`. Правила импортов в `backend-go/.golangci.yml` (depguard), проверка в `task backend-lint`: модуль не импортирует другие модули, `internal/api`, `internal/adapters`, `connect`, `dim/ws` и `dim/fast`; ни один модуль не импортирует protobuf и `gen`; `adapters` не знают `api` и `server`; `platform` не знает о модулях и транспорте; `api` не открывает базу. Запрещённый импорт роняет линтер |
-| TypeScript | `src/features/<имя>/index.ts` — единственный вход в фичу; `eslint-plugin-boundaries` запрещает импорт внутренностей чужой фичи |
+| TypeScript | `src/features/<имя>/index.ts` — единственный вход в фичу по договорённости. Линтера в проекте нет, правило ничем не проверяется |
 
 ### Фронтенд
 
@@ -186,7 +188,7 @@ frontend/src/
   app/                   провайдеры, маршруты, шапка
   auth/                  OIDC, токены в памяти
   api/                   Connect transport для /api/go и /api/rust
-  realtime/              React/OIDC-адаптеры; ядро клиента — пакет `@dim/rt` (`libs/dim-rt`)
+  realtime/              React/OIDC-адаптеры; ядро клиента — пакет `@dim/rt` (`dim-platform/libs/dim-rt`)
   components/            универсальные компоненты без знания о фичах
     chat/                MessageList, Composer, TypingIndicator, PresenceList
     feedback/            Toast, ResultCard, ConnectionBadge, LatencyChart
@@ -256,15 +258,15 @@ frontend/src/
 
 ## Эталон Rust: что копировать
 
-`app-sandbox/backend-rust` и три общих крейта в `libs/` дают полный паритет с Go-эталоном. Границы модулей держит компилятор Cargo workspace: модуль видит только те крейты, которые явно указаны в его `Cargo.toml`.
+`app-sandbox/backend-rust` и три общих крейта в `dim-platform/libs/` дают полный паритет с Go-эталоном. Границы модулей держит компилятор Cargo workspace: модуль видит только те крейты, которые явно указаны в его `Cargo.toml`.
 
 ### Общие библиотеки (`libs/`)
 
 | Крейт | Что даёт | Кто использует |
 |---|---|---|
-| `libs/dim-auth-rust` (`dim-auth`) | ES256 JWT-верификатор (`TokenVerifier`, `Principal`, `UserId::parse`) и `JwksCache` (single-flight, backoff, `warm`, тестируемые порты `JwksFetcher` и `Clock`) | `core-services/ws-common`, `app-sandbox/backend-rust`, все Rust-сервисы |
-| `libs/dim-ws-rust` (`dim-ws`) | `WsPushClient` (Connect/gRPC к `ws-common`), `TopicTicketIssuer` (HMAC-SHA256 билеты, совместимые с `ws-common`), `pack`/`unpack` для `Envelope` | `app-sandbox/backend-rust`, все Rust-бэкенды |
-| `libs/dim-fast-rust` (`dim-fast`) | серверная сторона `dim.fast.v1`: WebTransport (`wtransport`, QUIC/HTTP3) + WebSocket (`axum`), `Conn`/очереди/лимиты/rate limit, `Endpoint` со встроенным `Ping`/`Pong`, `Router`, `DevCertSet` (авторотация + SHA-256) и `FastService.GetEndpoints` | `app-sandbox/backend-rust`, приложения с быстрым транспортом |
+| `dim-platform/libs/dim-auth-rust` (`dim-auth`) | ES256 JWT-верификатор (`TokenVerifier`, `Principal`, `UserId::parse`) и `JwksCache` (single-flight, backoff, `warm`, тестируемые порты `JwksFetcher` и `Clock`) | `core-services/ws-common`, `app-sandbox/backend-rust`, все Rust-сервисы |
+| `dim-platform/libs/dim-ws-rust` (`dim-ws`) | `WsPushClient` (Connect/gRPC к `ws-common`), `TopicTicketIssuer` (HMAC-SHA256 билеты, совместимые с `ws-common`), `pack`/`unpack` для `Envelope` | `app-sandbox/backend-rust`, все Rust-бэкенды |
+| `dim-platform/libs/dim-fast-rust` (`dim-fast`) | серверная сторона `dim.fast.v1`: WebTransport (`wtransport`, QUIC/HTTP3) + WebSocket (`axum`), `Conn`/очереди/лимиты/rate limit, `Endpoint` со встроенным `Ping`/`Pong`, `Router`, `DevCertSet` (авторотация + SHA-256) и `FastService.GetEndpoints` | `app-sandbox/backend-rust`, приложения с быстрым транспортом |
 
 ### Слои `backend-rust` (Cargo workspace)
 

@@ -1,0 +1,64 @@
+# Production services of app-sandbox, merged into the platform stack by dim-infra/scripts/compose.sh.
+# No relative paths here: compose resolves them from the folder of the platform file.
+
+# Images come from the registry (the server never builds) and run with the least rights they need.
+x-app-container: &app-container
+  pull_policy: always
+  user: "65532:65532"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  sandbox:
+    <<: *app-container
+    image: ${REGISTRY:?set REGISTRY}/sandbox:${IMAGE_TAG:?set IMAGE_TAG}
+    environment:
+      SANDBOX_LISTEN: 0.0.0.0:8100
+      PEER_GRPC_URL: http://sandbox-rust:8102
+      SSO_ISSUER: https://${SSO_HOST}
+      # Keys come from the internal address of Hydra; the issuer in the token is still checked against SSO_ISSUER.
+      SSO_JWKS_URL: http://hydra:4444/.well-known/jwks.json
+      SANDBOX_AUDIENCE: api://app-sandbox
+      WS_COMMON_GRPC_URL: http://ws-common:8090
+      WS_TOPIC_HMAC_SECRET: ${WS_TOPIC_HMAC_SECRET:?set WS_TOPIC_HMAC_SECRET}
+      SANDBOX_DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/sandbox?sslmode=disable
+      # The drawing board over the fast transport. Caddy carries the WebSocket carrier. WebTransport is UDP/HTTP3,
+      # which Caddy does not proxy here, so it stays off: no public URL and no listener, and clients use WebSocket.
+      SANDBOX_WS_PUBLIC_URL: wss://${SANDBOX_HOST}/api/go/draw/ws
+      SANDBOX_WT_LISTEN: ""
+      LOG_FORMAT: json
+    depends_on:
+      - hydra
+      - ws-common
+      - postgres
+    restart: unless-stopped
+
+  sandbox-rust:
+    <<: *app-container
+    image: ${REGISTRY:?set REGISTRY}/sandbox-rust:${IMAGE_TAG:?set IMAGE_TAG}
+    environment:
+      SANDBOX_LISTEN: 0.0.0.0:8102
+      PEER_GRPC_URL: http://sandbox:8100
+      SSO_ISSUER: https://${SSO_HOST}
+      SSO_JWKS_URL: http://hydra:4444/.well-known/jwks.json
+      SANDBOX_AUDIENCE: api://app-sandbox
+      WS_COMMON_GRPC_URL: http://ws-common:8090
+      WS_TOPIC_HMAC_SECRET: ${WS_TOPIC_HMAC_SECRET:?set WS_TOPIC_HMAC_SECRET}
+      SANDBOX_DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/sandbox?sslmode=disable
+      SANDBOX_WS_PUBLIC_URL: wss://${SANDBOX_HOST}/api/rust/draw/ws
+      SANDBOX_WT_LISTEN: ""
+      LOG_FORMAT: json
+    depends_on:
+      - hydra
+      - ws-common
+      - postgres
+    restart: unless-stopped
+
+  # What the caddy.prod fragment reads.
+  caddy:
+    environment:
+      SANDBOX_HOST: ${SANDBOX_HOST:?set SANDBOX_HOST}
+    depends_on:
+      - sandbox
+      - sandbox-rust

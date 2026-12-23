@@ -1,0 +1,17 @@
+# Local production check only. WebTransport is UDP and does not pass through Caddy. On a server it stays off
+# (no public certificate and no open UDP port). Here the release binaries listen on loopback and mint their own
+# short-lived certificate; the page pins its hash from GetEndpoints.
+services:
+  sandbox:
+    environment:
+      SANDBOX_WT_LISTEN: 0.0.0.0:8101
+      SANDBOX_WT_PUBLIC_URL: https://127.0.0.1:8101/draw/wt
+    ports:
+      - "127.0.0.1:8101:8101/udp"
+
+  sandbox-rust:
+    environment:
+      SANDBOX_WT_LISTEN: 0.0.0.0:8103
+      SANDBOX_WT_PUBLIC_URL: https://127.0.0.1:8103/draw/wt
+    ports:
+      - "127.0.0.1:8103:8103/udp"

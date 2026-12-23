@@ -1,0 +1,13 @@
+{
+  "client_id": "app-sandbox",
+  "client_name": "App sandbox",
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "scope": "openid offline_access profile email",
+  "redirect_uris": ["https://app-sandbox.localhost/callback"],
+  "post_logout_redirect_uris": ["https://app-sandbox.localhost/"],
+  "token_endpoint_auth_method": "none",
+  "audience": ["api://app-sandbox", "api://ws"],
+  "skip_consent": true,
+  "access_token_strategy": "jwt"
+}

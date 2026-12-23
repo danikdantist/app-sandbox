@@ -1,0 +1,23 @@
+# Development routes of app-sandbox: Go API under /api/go, Rust API under /api/rust, page settings at
+# /config.json, Vite for the rest.
+https://app-sandbox.localhost {
+	handle_path /api/go/* {
+		reverse_proxy 127.0.0.1:8100
+	}
+
+	handle_path /api/rust/* {
+		reverse_proxy 127.0.0.1:8102
+	}
+
+	# The same answer as in production: the page reads the SSO and ws-common addresses here
+	# instead of having them built in.
+	handle /config.json {
+		header Content-Type application/json
+		header Cache-Control no-store
+		respond `{"ssoIssuer":"https://auth.localhost","wsUrl":"wss://ws.localhost/ws"}`
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:15173
+	}
+}

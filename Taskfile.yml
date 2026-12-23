@@ -1,6 +1,6 @@
 version: "3"
 
-# App sandbox tasks. Run from app-sandbox. Dev servers are started by infra: `task dev` there.
+# App sandbox tasks. Run from app-sandbox. Dev servers are started by dim-infra: `task dev` there.
 # Buf and the protoc plugins must be on PATH for gen (and therefore for test/build).
 tasks:
   gen:
