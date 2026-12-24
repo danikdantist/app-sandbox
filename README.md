@@ -82,5 +82,5 @@ Try hypotheses in `prototypes/`. A useful integration can be demonstrated here b
 gets its own repository. A rejected hypothesis needs no app. This showcase is not meant for the production server. It may run there
 temporarily to check near-production conditions ([decision 24](../dim-platform/docs/decisions.md)). Remove it
 with `scripts/app.sh remove app-sandbox` in dim-infra when other applications arrive.
-See [local build paths](../dim-platform/docs/local-dev.md#builds-and-worktrees) and the
+See the [build cache](../dim-platform/docs/build-cache.md) and the
 [deployment contract](../dim-infra/docs/deploy-contract.md).
