@@ -15,6 +15,11 @@ tasks:
     cmds:
       - task --dir ../dim-infra dev
 
+  migrations:check:
+    desc: Compare embedded Go and Rust SQL migrations
+    cmds:
+      - ./scripts/check-migrations.sh
+
   gen:
     desc: Generate Go, Rust, and TypeScript code from app-sandbox/proto
     dir: proto
@@ -35,6 +40,7 @@ tasks:
   lint:
     desc: Lint Go backend (module boundaries) and Rust backend (clippy -D warnings)
     cmds:
+      - task: migrations:check
       - task: backend-lint
       - task: backend-rust-lint
 
