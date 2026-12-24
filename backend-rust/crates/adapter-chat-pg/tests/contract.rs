@@ -8,6 +8,7 @@ use module_chat::{
     Body, ChatError, ChatStore, Cursor, MemoryChatStore, Message, MessageId, Nickname, Room,
     RoomId, Title,
 };
+use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
 
 async fn verify_store_contract(store: &dyn ChatStore) {
@@ -139,7 +140,36 @@ async fn postgres_store_satisfies_contract_when_db_configured() {
     let Ok(url) = std::env::var("SANDBOX_TEST_DATABASE_URL") else {
         return;
     };
-    let pool = platform_db::open(&url).await.expect("open test db");
+    // As in Go, the supplied URL is only for administration. Each run owns its
+    // database, including the migration history and the fixed Alice/Bob DM.
+    let mut test_url = url::Url::parse(&url).expect("parse admin URL");
+    assert!(
+        !test_url.query_pairs().any(|(key, _)| key == "dbname"),
+        "specify the admin database in the URL path"
+    );
+    let name = format!("sandbox_test_{}", Uuid::new_v4().simple());
+    test_url.set_path(&name);
+    let mut admin = PgConnection::connect(&url)
+        .await
+        .expect("connect to admin db");
+    sqlx::query(&format!("CREATE DATABASE {name}"))
+        .execute(&mut admin)
+        .await
+        .expect("create test db");
+
+    // Join before propagating a panic so a failed assertion also runs cleanup.
+    let local = tokio::task::LocalSet::new();
+    let check = local.spawn_local(async move { verify_postgres(test_url.as_str()).await });
+    let result = local.run_until(check).await;
+    sqlx::query(&format!("DROP DATABASE {name} WITH (FORCE)"))
+        .execute(&mut admin)
+        .await
+        .expect("drop test db");
+    result.expect("Postgres store contract");
+}
+
+async fn verify_postgres(url: &str) {
+    let pool = platform_db::open(url).await.expect("open test db");
     // Concurrent migration call must succeed cleanly under the shared advisory lock.
     let (r1, r2) = tokio::join!(platform_db::migrate(&pool), platform_db::migrate(&pool));
     r1.expect("migrate 1");

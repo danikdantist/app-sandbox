@@ -14,4 +14,5 @@ sqlx.workspace = true
 [dev-dependencies]
 platform-db.workspace = true
 tokio.workspace = true
+url = "2"
 uuid.workspace = true
