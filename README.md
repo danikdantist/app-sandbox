@@ -61,6 +61,10 @@ After generating Go bindings, run `go run ./cmd/sandbox` from backend-go or
 `cargo run --bin sandbox-rust` from backend-rust with the environment described by
 [deploy/dev.sh](deploy/dev.sh). Peer calls require the other service. Each image builds independently.
 
+`cargo run` uses the default unoptimized Cargo `dev` profile for fast local compiles. Compare Go and Rust
+speed, latency or memory only on `--release` builds (such as `task build` or the Docker images), following
+the [Rust build profile rule](../dim-platform/docs/new-app.md#rust-build-profiles).
+
 ## Generated code
 
 `backend-go/gen` and `frontend/src/gen` are not committed: `task gen` and the Docker builds create them.

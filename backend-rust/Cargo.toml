@@ -74,8 +74,3 @@ opt-level = "s"
 lto = "thin"
 codegen-units = 1
 strip = true
-
-# `cargo run` in development builds dependencies without optimization, which makes QUIC/TLS (quinn, rustls, ring)
-# and protobuf roughly 3x slower on the Ping round trip. Optimizing only the dependencies keeps own-crate rebuilds fast.
-[profile.dev.package."*"]
-opt-level = 3
