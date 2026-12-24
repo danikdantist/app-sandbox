@@ -1,18 +1,25 @@
 version: "3"
 
 vars:
-  OUT: '{{.DIM_BUILD_DIR | default (print .ROOT_DIR "/../.cache")}}/app-sandbox'
-  PLATFORM_OUT: '{{.DIM_BUILD_DIR | default (print .ROOT_DIR "/../.cache")}}/dim-platform'
+  RUN: '"{{.ROOT_DIR}}/../dim-platform/scripts/cache.sh" "{{.ROOT_DIR}}"'
+  CACHE:
+    sh: '{{.RUN}}'
+  OUT: '{{.CACHE}}/app-sandbox'
 
 # App sandbox tasks. Run from app-sandbox. Dev servers are started by dim-infra: `task dev` there.
 # Buf and the protoc plugins must be on PATH for gen (and therefore for test/build).
-# Build output goes to ${DIM_BUILD_DIR:-../.cache}/<repository>/<component>, outside the sources.
+# scripts/cache.sh resolves the local checkout, including worktrees.
 tasks:
+  dev:
+    desc: Start host processes through the shared development stack
+    cmds:
+      - task --dir ../dim-infra dev
+
   gen:
     desc: Generate Go, Rust, and TypeScript code from app-sandbox/proto
     dir: proto
     cmds:
-      - buf generate
+      - '{{.RUN}} buf generate'
 
   test:
     desc: Regenerate contracts, lint and test Go + Rust backends and shared Rust libs, test and build frontend
@@ -35,22 +42,18 @@ tasks:
     desc: Run golangci-lint at a pinned version (no global install); depguard enforces the module boundaries
     dir: backend-go
     cmds:
-      - go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run ./...
+      - '{{.RUN}} go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run ./...'
 
   backend-rust-lint:
     desc: Run clippy across the Rust workspace with warnings denied
     dir: backend-rust
-    env:
-      CARGO_TARGET_DIR: '{{.OUT}}/backend-rust'
     cmds:
-      - cargo clippy --workspace --all-targets -- -D warnings
+      - '{{.RUN}} cargo clippy --workspace --all-targets -- -D warnings'
 
   libs-rust-test:
     desc: Test the shared Rust platform libraries (dim-auth-rust, dim-ws-rust, dim-fast-rust)
     cmds:
-      - cd ../dim-platform/libs/dim-auth-rust && CARGO_TARGET_DIR='{{.PLATFORM_OUT}}/cargo-target' cargo test
-      - cd ../dim-platform/libs/dim-ws-rust && CARGO_TARGET_DIR='{{.PLATFORM_OUT}}/cargo-target' cargo test
-      - cd ../dim-platform/libs/dim-fast-rust && CARGO_TARGET_DIR='{{.PLATFORM_OUT}}/cargo-target' cargo test
+      - task --dir ../dim-platform test:rust
 
   backend-test:
     desc: Vet and test the Go backend with the race detector; Postgres contract tests use TEST_DATABASE_URL
@@ -61,8 +64,8 @@ tasks:
     env:
       SANDBOX_TEST_DATABASE_URL: '{{.TEST_DATABASE_URL}}'
     cmds:
-      - go vet ./...
-      - go test -race ./...
+      - '{{.RUN}} go vet ./...'
+      - '{{.RUN}} go test -race ./...'
 
   backend-rust-test:
     desc: Test the Rust workspace; Postgres contract tests use TEST_DATABASE_URL
@@ -71,28 +74,27 @@ tasks:
       TEST_DATABASE_URL: postgres://dim:dim@127.0.0.1:55432/postgres?sslmode=disable
     env:
       SANDBOX_TEST_DATABASE_URL: '{{.TEST_DATABASE_URL}}'
-      CARGO_TARGET_DIR: '{{.OUT}}/backend-rust'
     cmds:
-      - cargo test --workspace
+      - '{{.RUN}} cargo test --workspace'
 
   frontend-test:
     desc: Run the frontend unit tests (Vitest)
     dir: frontend
     cmds:
-      - npm ci
-      - npm test
+      - '{{.RUN}} npm ci'
+      - '{{.RUN}} npm test'
 
   frontend-build:
     desc: Install dependencies and build the frontend into <output>/frontend/dist
     dir: frontend
     cmds:
-      - npm ci
-      - npm run build
+      - '{{.RUN}} npm ci'
+      - '{{.RUN}} npm run build'
 
   build:
     desc: Regenerate contracts, then build both backend binaries (Go & Rust) and the frontend dist, all into the build folder
     deps: [gen]
     cmds:
-      - cd backend-go && go build -o '{{.OUT}}/backend-go/sandbox' ./cmd/sandbox
-      - cd backend-rust && CARGO_TARGET_DIR='{{.OUT}}/backend-rust' cargo build --release --bin sandbox-rust
+      - cd backend-go && {{.RUN}} go build -o '{{.OUT}}/backend-go/sandbox' ./cmd/sandbox
+      - cd backend-rust && {{.RUN}} cargo build --release --bin sandbox-rust
       - task: frontend-build

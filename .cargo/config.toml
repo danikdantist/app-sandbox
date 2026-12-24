@@ -1,5 +1,6 @@
 # Cargo output stays out of the sources, in the .cache folder of the dim workspace (the sibling of this
 # repository), so editors and agents never index it. Paths are relative to the folder that holds .cargo/.
+# The path hash keeps every Cargo workspace apart: without it a checkout can run the code of another one.
 [build]
-build-dir = "../.cache/app-sandbox/cargo-build/{workspace-path-hash}"
+build-dir = "../.cache/cargo-build/{workspace-path-hash}"
 target-dir = "../.cache/app-sandbox/backend-rust"
