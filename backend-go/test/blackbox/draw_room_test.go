@@ -443,24 +443,36 @@ func TestSlowPlayerDoesNotStallCommits(t *testing.T) {
 	}
 }
 
+// Only the stalled peer should fill its outbox. Without a delivery barrier a
+// tight producer can fill both queues before the author goroutine runs.
+func overflowStalledPeer(t *testing.T, room *draw.Room, author *fakePeer) {
+	t.Helper()
+	for i := 0; i < 300; i++ {
+		raw := packStroke(3, false, uint16(i), uint16(i), 4, [2]int{i, i})
+		if err := room.Commit(author, mustStroke(t, raw), author); err != nil {
+			t.Fatal(err)
+		}
+		if (i+1)%100 == 0 {
+			eventually(t, "the active author to drain replies", func() bool {
+				return len(strokeEvents(author)) == i+1
+			})
+		}
+	}
+	for i, event := range strokeEvents(author) {
+		if id := binary.LittleEndian.Uint16(event.Stroke[1:]); int(id) != i {
+			t.Fatalf("author received stroke %d at position %d", id, i)
+		}
+	}
+}
+
 func TestPlayerWhoFallsBehindIsDroppedAndTheOthersKeepGoing(t *testing.T) {
 	room := draw.NewRoom(1 << 20)
 	author, slow := &fakePeer{id: "author"}, stalledPeer(t, "slow")
 	join(t, room, author)
 	room.Join(slow, slow)
 
-	const strokes = 300 // more than the queue of one player holds
-	for i := 0; i < strokes; i++ {
-		raw := packStroke(3, false, uint16(i), uint16(i), 4, [2]int{i, i})
-		if err := room.Commit(author, mustStroke(t, raw), author); err != nil {
-			t.Fatal(err)
-		}
-	}
-
+	overflowStalledPeer(t, room, author)
 	eventually(t, "the slow player to be dropped", func() bool { return slow.isClosed() })
-	eventually(t, "the author to receive every stroke in order", func() bool {
-		return len(strokeEvents(author)) == strokes
-	})
 	if author.isClosed() {
 		t.Fatal("the author was dropped with the slow player")
 	}
@@ -480,9 +492,7 @@ func TestDroppedPlayerCannotCommitAnymore(t *testing.T) {
 	author, slow := &fakePeer{id: "author"}, stalledPeer(t, "slow")
 	join(t, room, author)
 	room.Join(slow, slow)
-	for i := 0; i < 300; i++ {
-		_ = room.Commit(author, mustStroke(t, packStroke(3, false, uint16(i), uint16(i), 4, [2]int{i, i})), author)
-	}
+	overflowStalledPeer(t, room, author)
 	eventually(t, "the slow player to be dropped", func() bool { return slow.isClosed() })
 
 	// The transport closes the connection, and Leave follows. Leaving a dropped player must not

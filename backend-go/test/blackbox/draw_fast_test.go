@@ -294,22 +294,30 @@ func TestBoardSocketOutlivesTheHTTPServerTimeouts(t *testing.T) {
 func TestBoardSocketEndsWithItsTokenUnlessRenewed(t *testing.T) {
 	srv, token, _ := startDraw(t, 0)
 
+	// JWT NumericDate rounds expiry down to whole seconds. Give the initial
+	// handshake at least one second even near a second boundary.
+	const lifetime = 2 * time.Second
 	renewed := dialBoard(t, srv)
-	if res := renewed.auth(token("alice", 700*time.Millisecond)); res.Status != fastv1.AuthStatus_AUTH_STATUS_OK {
+	if res := renewed.auth(token("alice", lifetime)); res.Status != fastv1.AuthStatus_AUTH_STATUS_OK {
 		t.Fatal("auth failed")
 	}
 	renewed.command(0, &fastv1.Reauth{Credentials: []byte(token("alice"))})
 
 	expiring := dialBoard(t, srv)
-	if res := expiring.auth(token("bob", 700*time.Millisecond)); res.Status != fastv1.AuthStatus_AUTH_STATUS_OK {
+	earliestExpiry := time.Now().Add(lifetime).Truncate(time.Second)
+	if res := expiring.auth(token("bob", lifetime)); res.Status != fastv1.AuthStatus_AUTH_STATUS_OK {
 		t.Fatal("auth failed")
 	}
 
-	time.Sleep(1200 * time.Millisecond) // past the expiry of the first tokens
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	// The second token expires no earlier than the original renewed token.
+	// Wait for the server to close the socket. A client timeout is a failure.
+	ctx, cancel := context.WithTimeout(context.Background(), lifetime+2*time.Second)
 	defer cancel()
-	if _, _, err := expiring.conn.Read(ctx); err == nil {
+	if _, _, err := expiring.conn.Read(ctx); err == nil || ctx.Err() != nil {
 		t.Fatal("the socket outlived its token")
+	}
+	if time.Now().Before(earliestExpiry) {
+		t.Fatal("the socket closed before its token expired")
 	}
 
 	renewed.command(1, &drawv1.JoinCmd{})
