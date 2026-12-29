@@ -19,7 +19,7 @@ func probe(t *testing.T, handler http.Handler, path string) int {
 }
 
 func TestHealthzAnswersWithoutDependencies(t *testing.T) {
-	handler := server.New(server.Options{Verifier: support.NewVerifier(support.NewSSO(t))})
+	handler := server.New(server.Options{Authenticator: support.NewAuthenticator(t, support.NewSSO(t))})
 	if code := probe(t, handler, "/healthz"); code != http.StatusOK {
 		t.Fatalf("/healthz = %d, want 200", code)
 	}
@@ -27,12 +27,12 @@ func TestHealthzAnswersWithoutDependencies(t *testing.T) {
 
 func TestReadyzFollowsItsCheck(t *testing.T) {
 	sso := support.NewSSO(t)
-	up := server.New(server.Options{Verifier: support.NewVerifier(sso), Ready: func(context.Context) error { return nil }})
+	up := server.New(server.Options{Authenticator: support.NewAuthenticator(t, sso), Ready: func(context.Context) error { return nil }})
 	if code := probe(t, up, "/readyz"); code != http.StatusOK {
 		t.Fatalf("/readyz with a passing check = %d, want 200", code)
 	}
 
-	down := server.New(server.Options{Verifier: support.NewVerifier(sso), Ready: func(context.Context) error { return errors.New("db down") }})
+	down := server.New(server.Options{Authenticator: support.NewAuthenticator(t, sso), Ready: func(context.Context) error { return errors.New("db down") }})
 	if code := probe(t, down, "/readyz"); code != http.StatusServiceUnavailable {
 		t.Fatalf("/readyz with a failing check = %d, want 503", code)
 	}

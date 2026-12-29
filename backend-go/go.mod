@@ -4,6 +4,7 @@ go 1.27.3
 
 require (
 	connectrpc.com/connect v1.21.1
+	dim/auth v0.0.0
 	dim/fast v0.0.0
 	dim/proto-contracts/gen/go v0.0.0
 	dim/ws v0.0.0
@@ -29,8 +30,10 @@ require (
 	golang.org/x/text v0.41.0 // indirect
 )
 
-// Local link to the generated contracts and the ws-common client. A release replaces these with tagged versions.
+// Local link to the generated contracts and the platform libraries. A release replaces these with tagged versions.
 replace dim/proto-contracts/gen/go => ../../dim-platform/proto-contracts/gen/go
+
+replace dim/auth => ../../dim-platform/libs/dim-auth-go
 
 replace dim/ws => ../../dim-platform/libs/dim-ws
 

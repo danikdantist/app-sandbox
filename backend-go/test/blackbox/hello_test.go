@@ -7,9 +7,8 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"errors"
 	"net/http"
-	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,20 +17,20 @@ import (
 	hellov1 "dim/app-sandbox-backend/gen/sandbox/hello/v1"
 	"dim/app-sandbox-backend/gen/sandbox/hello/v1/hellov1connect"
 	"dim/app-sandbox-backend/internal/modules/hello"
-	"dim/app-sandbox-backend/internal/platform/auth"
 	"dim/app-sandbox-backend/internal/server"
 	"dim/app-sandbox-backend/test/support"
+	"dim/auth"
 )
 
-func newAPI(t *testing.T, sso *support.SSO) http.Handler {
+func newAPI(t *testing.T, sso *support.SSO, opts ...auth.Option) http.Handler {
 	t.Helper()
 	module, err := hello.New(hello.Deps{Backend: "Go", Now: func() time.Time { return support.FixedNow }})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return server.New(server.Options{
-		Verifier: support.NewVerifier(sso),
-		Hello:    module,
+		Authenticator: support.NewAuthenticator(t, sso, opts...),
+		Hello:         module,
 	})
 }
 
@@ -96,6 +95,7 @@ func TestHelloRejectsBadTokens(t *testing.T) {
 		"empty bearer":   "Bearer ",
 		"garbage token":  "Bearer not.a.jwt",
 		"wrong audience": bearerWith(func(s *support.TokenSpec) { s.Audience = "api://other" }),
+		"wrong client":   bearerWith(func(s *support.TokenSpec) { s.Client = "app-other" }),
 		"wrong issuer":   bearerWith(func(s *support.TokenSpec) { s.Issuer = "http://evil.localhost" }),
 		"expired":        bearerWith(func(s *support.TokenSpec) { s.Expires = time.Now().Add(-time.Minute) }),
 		"unknown kid":    bearerWith(func(s *support.TokenSpec) { s.Kid = "missing" }),
@@ -109,6 +109,9 @@ func TestHelloRejectsBadTokens(t *testing.T) {
 			if connect.CodeOf(err) != connect.CodeUnauthenticated {
 				t.Fatalf("code = %v, want unauthenticated; err %v", connect.CodeOf(err), err)
 			}
+			if got := err.Error(); got != "unauthenticated: authentication failed" {
+				t.Fatalf("the error tells why the token was refused: %q", got)
+			}
 		})
 	}
 }
@@ -116,13 +119,17 @@ func TestHelloRejectsBadTokens(t *testing.T) {
 func TestHelloPicksUpRotatedKey(t *testing.T) {
 	sso := support.NewSSO(t)
 	oldSigner := sso.Publish(t, "old")
-	client := helloClient(newAPI(t, sso))
+	// Unknown keys reach the SSO at most twice a minute, so the clock moves on after the rotation.
+	var elapsed atomic.Int64
+	clock := func() time.Time { return time.Now().Add(time.Duration(elapsed.Load())) }
+	client := helloClient(newAPI(t, sso, auth.WithClock(clock)))
 
 	if _, err := callGreet(t, client, "Bearer "+sso.Token(t, "old", oldSigner, "user-1")); err != nil {
 		t.Fatalf("setup: %v", err)
 	}
 
 	newSigner := sso.Publish(t, "new")
+	elapsed.Store(int64(30 * time.Second))
 	if _, err := callGreet(t, client, "Bearer "+sso.Token(t, "new", newSigner, "user-1")); err != nil {
 		t.Fatalf("rotated key: %v", err)
 	}
@@ -134,21 +141,12 @@ func TestHelloReturnsUnavailableWhenSSOUnreachable(t *testing.T) {
 	token := sso.Token(t, "k1", signer, "user-1")
 	sso.Close()
 
-	keys := auth.NewKeyCache(auth.KeyCacheConfig{JWKSURL: sso.JWKSURL(), Client: http.DefaultClient})
-	module, err := hello.New(hello.Deps{Backend: "Go"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := helloClient(server.New(server.Options{
-		Verifier: auth.NewVerifier(keys, sso.URL, support.Audience),
-		Hello:    module,
-	}))
-
-	_, err = callGreet(t, client, "Bearer "+token)
+	client := helloClient(newAPI(t, sso))
+	_, err := callGreet(t, client, "Bearer "+token)
 	if connect.CodeOf(err) != connect.CodeUnavailable {
 		t.Fatalf("code = %v, want unavailable; err %v", connect.CodeOf(err), err)
 	}
-	if !errors.Is(err, auth.ErrKeysUnavailable) && !strings.Contains(err.Error(), "unavailable") {
-		t.Fatalf("unexpected error: %v", err)
+	if got := err.Error(); got != "unavailable: authentication service is unavailable" {
+		t.Fatalf("error leaks details: %q", got)
 	}
 }

@@ -6,7 +6,8 @@ import (
 	"dim/fast"
 )
 
-// FastAuthenticator lets the fast transport check the access token that arrives in the AuthRequest.
+// FastAuthenticator lets the fast transport check the access token that arrives in the AuthRequest. A socket has no
+// request headers, so it takes the token itself and not an Authenticator.
 type FastAuthenticator struct {
 	Verifier TokenVerifier
 }
@@ -17,5 +18,5 @@ func (a FastAuthenticator) Authenticate(ctx context.Context, credentials []byte)
 	if err != nil {
 		return fast.Identity{}, err
 	}
-	return fast.Identity{Subject: string(principal.Subject), ExpiresAt: principal.ExpiresAt}, nil
+	return fast.Identity{Subject: principal.User().String(), ExpiresAt: principal.ExpiresAt()}, nil
 }

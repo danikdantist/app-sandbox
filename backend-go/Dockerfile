@@ -1,9 +1,10 @@
 # syntax=docker/dockerfile:1
 # The sandbox API: regenerates Connect code from proto, runs tests, ships a static binary.
-# Build from app-sandbox/ (the app root), so proto/ is in the context. Platform contracts and the
-# ws-common client come as named contexts:
+# Build from app-sandbox/ (the app root), so proto/ is in the context. Platform contracts and
+# libraries come as named contexts:
 #   docker build -f backend-go/Dockerfile \
 #     --build-context contracts=../dim-platform/proto-contracts \
+#     --build-context dim-auth=../dim-platform/libs/dim-auth-go \
 #     --build-context dim-ws=../dim-platform/libs/dim-ws \
 #     --build-context dim-fast=../dim-platform/libs/dim-fast-go \
 #     -t sandbox .
@@ -36,10 +37,10 @@ RUN printf '%s\n' \
  && (cd proto && buf generate)
 
 FROM golang:1.27-bookworm AS deps
-# go.mod replaces dim/proto-contracts/gen/go with ../../dim-platform/proto-contracts/gen/go, dim/ws with
-# ../../dim-platform/libs/dim-ws and dim/fast with ../../dim-platform/libs/dim-fast-go. From /work/app-sandbox/backend-go those are
-# /work/dim-platform/proto-contracts/gen/go, /work/dim-platform/libs/dim-ws and /work/dim-platform/libs/dim-fast-go — the same layout as in the repository.
+# go.mod replaces the platform modules with ../../dim-platform/…. From /work/app-sandbox/backend-go that is
+# /work/dim-platform/…, the same layout as in the repository.
 COPY --from=contracts gen/go /work/dim-platform/proto-contracts/gen/go
+COPY --from=dim-auth / /work/dim-platform/libs/dim-auth-go/
 COPY --from=dim-ws / /work/dim-platform/libs/dim-ws/
 COPY --from=dim-fast / /work/dim-platform/libs/dim-fast-go/
 WORKDIR /work/app-sandbox/backend-go

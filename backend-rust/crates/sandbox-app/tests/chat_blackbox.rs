@@ -40,7 +40,7 @@ async fn chat_end_to_end_rooms_dms_nicknames_and_errors() {
         None,
     ));
 
-    let mut opts = ServerOptions::with_verifier(sso.verifier());
+    let mut opts = ServerOptions::with_authenticator(sso.authenticator());
     opts.chat = Some(chat);
     let srv = TestServer::start(opts).await;
     let client = ChatClient::new(srv.http_client(), srv.client_config());

@@ -26,9 +26,9 @@ import (
 	"dim/app-sandbox-backend/internal/modules/relay"
 	"dim/app-sandbox-backend/internal/modules/room"
 	"dim/app-sandbox-backend/internal/modules/wscommon"
-	"dim/app-sandbox-backend/internal/platform/auth"
 	"dim/app-sandbox-backend/internal/platform/db"
 	"dim/app-sandbox-backend/internal/server"
+	"dim/auth"
 	"dim/fast"
 	"dim/fast/devcert"
 	"dim/ws"
@@ -59,9 +59,17 @@ func Build(ctx context.Context, cfg config.Config) (*App, error) {
 }
 
 func (a *App) wire(ctx context.Context) error {
-	httpClient := &http.Client{Timeout: 5 * time.Second}
-	keys := auth.NewKeyCache(auth.KeyCacheConfig{JWKSURL: a.cfg.JWKSURL, Client: httpClient, MinRefresh: 30 * time.Second})
-	if err := keys.Warm(ctx); err != nil {
+	// The API is closed to other applications: a token must be meant for this backend and issued to this app.
+	verifier, err := auth.NewVerifier(auth.Config{
+		Issuer:         a.cfg.Issuer,
+		Audience:       a.cfg.Audience,
+		JWKSURL:        a.cfg.JWKSURL,
+		AllowedClients: []string{appID},
+	})
+	if err != nil {
+		return err
+	}
+	if err := verifier.Warm(ctx); err != nil {
 		slog.Warn("sso keys not loaded at start, will retry on demand", "err", err)
 	}
 
@@ -108,7 +116,7 @@ func (a *App) wire(ctx context.Context) error {
 		return err
 	}
 
-	verifier := auth.NewVerifier(keys, a.cfg.Issuer, a.cfg.Audience)
+	authenticator := api.NewBearerAuthenticator(verifier)
 
 	// The drawing board runs on the fast transport. A snapshot must fit one reliable message.
 	board := draw.New(draw.NewRoom(draw.SnapshotBudget(a.cfg.Fast.MaxOutboundReliable)))
@@ -138,15 +146,15 @@ func (a *App) wire(ctx context.Context) error {
 	a.http = &http.Server{
 		Addr: a.cfg.Listen,
 		Handler: server.New(server.Options{
-			Verifier: verifier,
-			Hello:    helloModule,
-			Relay:    relayModule,
-			Notify:   notifyModule,
-			Rooms:    roomModule,
-			WsCommon: wscommonModule,
-			Chat:     chatModule,
-			Fast:     fastServer,
-			Ready:    pool.Ping,
+			Authenticator: authenticator,
+			Hello:         helloModule,
+			Relay:         api.NewRelayHandler(relayModule, authenticator),
+			Notify:        notifyModule,
+			Rooms:         roomModule,
+			WsCommon:      wscommonModule,
+			Chat:          chatModule,
+			Fast:          fastServer,
+			Ready:         pool.Ping,
 		}),
 		Protocols:         &protocols,
 		ReadHeaderTimeout: 5 * time.Second,

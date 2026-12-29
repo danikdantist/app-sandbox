@@ -37,7 +37,7 @@ func startDrawWT(t *testing.T) (fastv1connect.FastServiceClient, func(subject st
 	t.Helper()
 	sso := support.NewSSO(t)
 	signer := sso.Publish(t, "k1")
-	verifier := support.NewVerifier(sso)
+	verifier := support.NewVerifier(t, sso)
 
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
@@ -71,7 +71,7 @@ func startDrawWT(t *testing.T) (fastv1connect.FastServiceClient, func(subject st
 		_ = fastServer.Close()
 	})
 
-	srv := httptest.NewServer(server.New(server.Options{Verifier: verifier, Fast: fastServer}))
+	srv := httptest.NewServer(server.New(server.Options{Authenticator: api.NewBearerAuthenticator(verifier), Fast: fastServer}))
 	t.Cleanup(srv.Close)
 
 	token := func(subject string) string {

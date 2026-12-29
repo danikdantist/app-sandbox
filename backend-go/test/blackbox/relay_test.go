@@ -13,6 +13,7 @@ import (
 	relayv1 "dim/app-sandbox-backend/gen/sandbox/relay/v1"
 	"dim/app-sandbox-backend/gen/sandbox/relay/v1/relayv1connect"
 	"dim/app-sandbox-backend/internal/adapters/peer"
+	"dim/app-sandbox-backend/internal/api"
 	"dim/app-sandbox-backend/internal/modules/hello"
 	"dim/app-sandbox-backend/internal/modules/relay"
 	"dim/app-sandbox-backend/internal/server"
@@ -22,17 +23,17 @@ import (
 func TestRelayCallsPeerOverGRPCAndForwardsToken(t *testing.T) {
 	sso := support.NewSSO(t)
 	signer := sso.Publish(t, "k1")
-	verifier := support.NewVerifier(sso)
+	authenticator := support.NewAuthenticator(t, sso)
 	fixed := func() time.Time { return time.Date(2026, 11, 26, 12, 34, 56, 0, time.UTC) }
 
-	// Simulated Rust peer serving Hello.Greet over h2c gRPC with the same SSO verifier.
+	// Simulated Rust peer serving Hello.Greet over h2c gRPC with the same authenticator.
 	peerHello, err := hello.New(hello.Deps{Backend: "Rust", Now: fixed})
 	if err != nil {
 		t.Fatal(err)
 	}
 	peerSrv := httptest.NewUnstartedServer(server.New(server.Options{
-		Verifier: verifier,
-		Hello:    peerHello,
+		Authenticator: authenticator,
+		Hello:         peerHello,
 	}))
 	var peerProtocols http.Protocols
 	peerProtocols.SetHTTP1(true)
@@ -49,7 +50,7 @@ func TestRelayCallsPeerOverGRPCAndForwardsToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := server.New(server.Options{Verifier: verifier, Relay: relayMod})
+	handler := server.New(server.Options{Authenticator: authenticator, Relay: api.NewRelayHandler(relayMod, authenticator)})
 	client := relayv1connect.NewRelayClient(support.HandlerClient(handler), support.APIBase)
 
 	req := connect.NewRequest(&relayv1.AskPeerRequest{})
@@ -78,7 +79,8 @@ func TestRelayReturnsUnavailableWhenPeerMissing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := server.New(server.Options{Verifier: support.NewVerifier(sso), Relay: relayMod})
+	authenticator := support.NewAuthenticator(t, sso)
+	handler := server.New(server.Options{Authenticator: authenticator, Relay: api.NewRelayHandler(relayMod, authenticator)})
 	client := relayv1connect.NewRelayClient(support.HandlerClient(handler), support.APIBase)
 
 	req := connect.NewRequest(&relayv1.AskPeerRequest{})

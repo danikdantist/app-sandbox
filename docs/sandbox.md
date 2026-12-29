@@ -135,7 +135,8 @@ internal/
   config               Load: переменные окружения → Config; ошибка называет переменную
   app                  Build собирает модули и ресурсы, Run запускает серверы, Close закрывает открытое
   server               HTTP-корень: /healthz, /readyz, /api → Connect; без импорта модулей
-  api                  Connect-обработчики: тонкий слой, переводит запрос в вызов модуля; ошибки в errors.go
+  api                  Connect-обработчики: тонкий слой, переводит запрос в вызов модуля; ошибки в errors.go;
+                       граница входа Authenticator и её реализация BearerAuthenticator
   adapters/
     push               порты модулей → dim/ws (протобуф-конверты только здесь)
     chatwire           доменные значения чата → protobuf-сообщения чата
@@ -149,7 +150,6 @@ internal/
     wscommon           эхо через ws-common, порт Pusher
     draw               общая доска: доменные события и фасад Join, Commit, Draft, Leave
   platform/
-    auth               проверка JWT → Principal, KeyCache ключей SSO
     db                 пул Postgres, миграции под advisory lock
     session            ID сессии SSO (ParseID)
   topics               общий префикс топиков (sandbox)
@@ -158,6 +158,8 @@ test/
   blackbox             сценарии через Connect и фактический HTTP
   contract             один набор сценариев для store (Memory и Postgres)
 ```
+
+Кто прислал запрос, решает `Authenticator` (`internal/api/auth.go`): он получает заголовки и возвращает `Principal`. Перехватчик и обработчики знают только этот интерфейс, модули — только `UserID`. Реализация одна, `BearerAuthenticator` поверх общей библиотеки [`dim/auth`](../../dim-platform/libs/dim-auth-go), её выбирает корень сборки. API закрыт для других приложений: токен должен иметь аудиторию `api://app-sandbox` и `client_id` `app-sandbox`. Исходный токен нужен только пересылке соседнему бэкенду, она берёт его через отдельный интерфейс `CallerTokenSource`. Быстрый транспорт получает токен в своём `AuthRequest`, без заголовков, поэтому `FastAuthenticator` проверяет сам токен. В Rust то же самое сделано трейтами в `crates/sandbox-api`.
 
 Клиент трубы — общий модуль `dim/ws` (`dim-platform/libs/dim-ws`), не `internal/platform/push`. Модули не импортируют `dim/ws`, `dim/fast` и protobuf: их порты принимают доменные типы, а `internal/adapters` переводит их в сообщения.
 
@@ -178,7 +180,7 @@ test/
 | Язык | Чем |
 |---|---|
 | Rust | workspace: `platform-*` и каждый модуль — отдельный crate. Чего нет в `pub` и в `[dependencies]`, того модуль не видит, это проверяет компилятор |
-| Go | пакет на модуль в `internal/modules/<имя>`. Правила импортов в `backend-go/.golangci.yml` (depguard), проверка в `task backend-lint`: модуль не импортирует другие модули, `internal/api`, `internal/adapters`, `connect`, `dim/ws` и `dim/fast`; ни один модуль не импортирует protobuf и `gen`; `adapters` не знают `api` и `server`; `platform` не знает о модулях и транспорте; `api` не открывает базу. Запрещённый импорт роняет линтер |
+| Go | пакет на модуль в `internal/modules/<имя>`. Правила импортов в `backend-go/.golangci.yml` (depguard), проверка в `task backend-lint`: модуль не импортирует другие модули, `internal/api`, `internal/adapters`, `connect`, `dim/ws` и `dim/fast`; ни один модуль не импортирует protobuf и `gen`; `adapters` не знают `api` и `server`; `platform` не знает о модулях и транспорте; `api` не открывает базу; JWT разбирает только `dim/auth`. Правило forbidigo оставляет модулям из `dim/auth` только `UserID` и `ParseUserID`. Запрещённый импорт роняет линтер |
 | TypeScript | `src/features/<имя>/index.ts` — единственный вход в фичу по договорённости. Линтера в проекте нет, правило ничем не проверяется |
 
 ### Фронтенд
@@ -214,7 +216,7 @@ frontend/src/
 |---|---|---|---|
 | Конфиг | `internal/config/config.go` | `Load` и `FromLookup(lookup)`; типизированный `Config`; ошибка называет переменную; тест идёт без окружения | любой сервис с переменными окружения |
 | Сборка и запуск | `internal/app/app.go` | `Build` собирает ресурсы и модули (при ошибке закрывает открытое), `Run` держит серверы и гасит их по отмене, `Close` освобождает ресурсы | `main` остаётся около 50 строк |
-| Ключи SSO | `internal/platform/auth/jwks.go` | `KeyCache` по `kid`: `Warm`, `Key`; неудача даёт короткий backoff без сети; параллельные загрузки делят один запрос; часы в `KeyCacheConfig.Now` | любой верификатор JWT |
+| Граница входа | `internal/api/auth.go`, `internal/api/bearer.go` | `Authenticator` и перехватчик; `BearerAuthenticator` поверх `dim/auth`; недоступный SSO — `Unavailable`, остальное — `Unauthenticated` без подробностей | любой Connect-сервис |
 | Ошибки API | `internal/api/errors.go` | `connectError(ctx, op, err, rules)` и `ErrorRules` на модуль | любой Connect-сервис |
 | Пробы | `internal/server/server.go` | `/healthz` (процесс жив), `/readyz` (проверка `Ready` с таймаутом 2 с, 503 при отказе) | любой сервис |
 | Миграции | `internal/platform/db/db.go` | `Migrate` держит `pg_advisory_lock` на одном соединении; каждый файл в своей транзакции | любой сервис с Postgres |
@@ -222,7 +224,7 @@ frontend/src/
 | Общие тестовые помощники | `test/support/*.go` | fake SSO, токены, fake push, `HandlerClient` | blackbox-тесты |
 | Границы в линтере | `backend-go/.golangci.yml` | правила depguard по слоям | любой Go-проект с модулями |
 | Адаптеры | `internal/adapters/push`, `chatwire`, `fast` | перевод доменных типов в протобуф и обратно; `fast` разбирает команды клиента и кодирует события модуля, golden-тест фиксирует байты на проводе | когда модуль отвечает доменными типами |
-| Значения на входе | `internal/modules/chat/values.go` (`ParseRoomID`, `ParseMessageID`, `ParseCursor`), `internal/platform/auth/verifier.go` (`ParseUserID`), `internal/platform/session` (`ParseID`) | строка становится типом один раз, при входе: включая курсор `before_id` и список `user_ids` в `EchoMany`; битое значение даёт `InvalidArgument`, а не ошибку базы | везде |
+| Значения на входе | `internal/modules/chat/values.go` (`ParseRoomID`, `ParseMessageID`, `ParseCursor`), `dim/auth` (`ParseUserID`, им же проверяются id, прочитанные из базы), `internal/platform/session` (`ParseID`) | строка становится типом один раз, при входе: включая курсор `before_id` и список `user_ids` в `EchoMany`; битое значение даёт `InvalidArgument`, а не ошибку базы | везде |
 
 ### Коды ошибок
 
@@ -230,7 +232,7 @@ frontend/src/
 
 | Модуль | Ошибка домена | Код Connect | Неизвестная ошибка |
 |---|---|---|---|
-| `auth` (перехватчик) | нет или неверный токен | `Unauthenticated` | `Unavailable`, если ключи SSO не загружены (`ErrKeysUnavailable`) |
+| вход (перехватчик) | нет токена или он не принят | `Unauthenticated`, «authentication failed» | `Unavailable`, если SSO недоступен (`auth.IsTemporary`) |
 | `chat` | `ErrBadInput` | `InvalidArgument` | `Internal`, «chat request failed» |
 | `chat` | `ErrNicknameRequired` | `FailedPrecondition` | |
 | `chat` | `ErrNotFound` | `NotFound` | |
@@ -264,7 +266,7 @@ frontend/src/
 
 | Крейт | Что даёт | Кто использует |
 |---|---|---|
-| `dim-platform/libs/dim-auth-rust` (`dim-auth`) | ES256 JWT-верификатор (`TokenVerifier`, `Principal`, `UserId::parse`) и `JwksCache` (single-flight, backoff, `warm`, тестируемые порты `JwksFetcher` и `Clock`) | `core-services/ws-common`, `app-sandbox/backend-rust`, все Rust-сервисы |
+| `dim-platform/libs/dim-auth-rust` (`dim-auth`) | ES256 JWT-верификатор (`TokenVerifier`, `Principal`, `UserId::parse`) и `JwksCache` (single-flight, backoff, срок ключей, `warm`, тестируемые порты `JwksSource` и `Clock`) | `core-services/ws-common`, `app-sandbox/backend-rust`, все Rust-сервисы |
 | `dim-platform/libs/dim-ws-rust` (`dim-ws`) | `WsPushClient` (Connect/gRPC к `ws-common`), `TopicTicketIssuer` (HMAC-SHA256 билеты, совместимые с `ws-common`), `pack`/`unpack` для `Envelope` | `app-sandbox/backend-rust`, все Rust-бэкенды |
 | `dim-platform/libs/dim-fast-rust` (`dim-fast`) | серверная сторона `dim.fast.v1`: WebTransport (`wtransport`, QUIC/HTTP3) + WebSocket (`axum`), `Conn`/очереди/лимиты/rate limit, `Endpoint` со встроенным `Ping`/`Pong`, `Router`, `DevCertSet` (авторотация + SHA-256) и `FastService.GetEndpoints` | `app-sandbox/backend-rust`, приложения с быстрым транспортом |
 
@@ -276,7 +278,7 @@ frontend/src/
 | Платформа | `crates/platform-{session,topics,db}` | `SessionId::parse`, канонические топики `sandbox`, пул `sqlx` + миграции под `pg_advisory_lock(7258311001)` + `ping` с таймаутом 2 с |
 | Модули | `crates/module-{hello,relay,notify,room,wscommon,chat,draw}` | чистый домен, value objects, порты (трейты), in-memory store (`MemoryChatStore`); без зависимостей от `connectrpc`, `dim-ws`, `dim-fast`, `sqlx` и `sandbox-proto` |
 | Адаптеры | `crates/adapter-{push,peer,chatwire,chat-pg,fast}` | перевод доменных типов в protobuf / `dim-ws` / `dim-fast` / `sqlx` / gRPC h2c к соседнему бэкенду |
-| API-слой | `crates/sandbox-api` | тонкие Connect-обработчики, `auth.rs` (Bearer → `dim_auth::Principal` + `RawBearer` только для relay), `errors.rs` (табличный маппинг доменных ошибок в `ConnectError`), `fast.rs` (`FastTokenAuthenticator`, `FastEndpointsHandler`) |
+| API-слой | `crates/sandbox-api` | тонкие Connect-обработчики, `auth.rs` (трейт `Authenticator` и `AuthGuard`), `bearer.rs` (`BearerAuthenticator`), `relay.rs` (исходный токен через `CallerTokenSource`), `errors.rs` (табличный маппинг доменных ошибок в `ConnectError`), `fast.rs` (`FastTokenAuthenticator`, `FastEndpointsHandler`) |
 | Корень сборки | `crates/sandbox-app` | `Config::load` / `Config::from_lookup`, `App::build` / `App::run` (единый HTTP/1.1 + HTTP/2 h2c сервер через `hyper-util` `auto::Builder` + WebTransport UDP), `/healthz`, `/readyz`, `main.rs` (~60 строк) |
 | Сборка образа | `app-sandbox/backend-rust/Dockerfile` | `cargo-chef` + прогон `cargo test --workspace` + статический `x86_64-unknown-linux-musl` + `FROM scratch` (`USER 65532:65532`) |
 
@@ -325,6 +327,6 @@ Blackbox и контрактные тесты (оба бэкенда — Go и R
 | wscommon | подставной Push получает Echo (`Go` / `Rust`) / Broadcast |
 | health | `/healthz` отвечает без зависимостей; `/readyz` следует за проверкой (503 при отказе) |
 | contract (store) | один набор сценариев на `MemoryStore` и `PostgresStore` (в том числе курсор истории: неизвестный курсор или курсор чужой комнаты даёт пустую страницу); параллельный `Migrate` не ломает схему |
-| platform / libs | `dim-auth` / `KeyCache`: восстановление после неудачного `Warm`, backoff без сети, одна загрузка на параллельных вызовах; `dim-ws`: совместимость HMAC-билетов с `ws-common`; `dim-fast`: контрактный suite по WS и WebTransport; конфиг; `session.ParseID` |
+| platform / libs | `dim-auth` на Go и Rust: общий набор примеров токенов, срок ключей, сбой и восстановление SSO, ограничение частоты, смена ключей, одна загрузка на параллельных вызовах; `dim-ws`: совместимость HMAC-билетов с `ws-common`; `dim-fast`: контрактный suite по WS и WebTransport; конфиг; `session.ParseID` |
 
 Фронтенд: Vitest для `@dim/rt`, `@dim/fast`, маршрутизации `/api/go` vs `/api/rust` и локальных адаптеров.

@@ -6,4 +6,4 @@ pub mod server;
 
 pub use app::App;
 pub use config::{Config, ConfigError};
-pub use server::{build_router, serve_h2c, ReadyCheck, ServerOptions};
+pub use server::{build_router, serve_h2c, ReadyCheck, RelayOptions, ServerOptions};

@@ -27,8 +27,8 @@ func newAPIWithWsCommon(t *testing.T, sso *support.SSO, pushFake *support.FakePu
 		t.Fatal(err)
 	}
 	return server.New(server.Options{
-		Verifier: support.NewVerifier(sso),
-		WsCommon: module,
+		Authenticator: support.NewAuthenticator(t, sso),
+		WsCommon:      module,
 	})
 }
 

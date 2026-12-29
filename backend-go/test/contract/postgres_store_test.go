@@ -23,6 +23,20 @@ func TestPostgresStoreHonoursTheChatStoreContract(t *testing.T) {
 	runChatStoreSuite(t, newPostgresStore)
 }
 
+// A user id is checked when it is read back, like any other value from outside.
+func TestPostgresStoreRefusesAStoredUserThatIsNotAValidID(t *testing.T) {
+	pool := freshPool(t)
+	ctx := context.Background()
+	mustNoErr(t, db.Migrate(ctx, pool))
+	_, err := pool.Exec(ctx, `
+		INSERT INTO chat_rooms (id, kind, title, created_by, created_at)
+		VALUES (gen_random_uuid(), 'room', 'broken', ' ', now())`)
+	mustNoErr(t, err)
+	if rooms, err := chat.NewPostgresStore(pool).ListRooms(ctx); err == nil {
+		t.Fatalf("rooms = %+v, want an error", rooms)
+	}
+}
+
 // newPostgresStore returns a store on a fresh database with the migrations applied.
 func newPostgresStore(t *testing.T) chat.Store {
 	t.Helper()

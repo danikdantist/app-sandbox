@@ -48,7 +48,7 @@ impl Chat for ChatHandler {
         ctx: RequestContext,
         _request: ServiceRequest<'_, ListRoomsRequest>,
     ) -> ServiceResult<ListRoomsResponse> {
-        let call = self.auth.authenticate(&ctx).await?;
+        let caller = self.auth.authenticate(&ctx).await?;
         let rooms = self
             .module
             .list_rooms()
@@ -56,7 +56,7 @@ impl Chat for ChatHandler {
             .map_err(|err| map_chat_error("list rooms", err))?;
         let out = rooms
             .iter()
-            .map(|r| adapter_chatwire::conversation(r, &call.user_id))
+            .map(|r| adapter_chatwire::conversation(r, caller.user()))
             .collect();
         Ok(Response::new(ListRoomsResponse {
             rooms: out,
@@ -69,14 +69,14 @@ impl Chat for ChatHandler {
         ctx: RequestContext,
         request: ServiceRequest<'_, CreateRoomRequest>,
     ) -> ServiceResult<CreateRoomResponse> {
-        let call = self.auth.authenticate(&ctx).await?;
+        let caller = self.auth.authenticate(&ctx).await?;
         let room = self
             .module
-            .create_room(&call.user_id, request.title)
+            .create_room(caller.user(), request.title)
             .await
             .map_err(|err| map_chat_error("create room", err))?;
         Ok(Response::new(CreateRoomResponse {
-            room: MessageField::some(adapter_chatwire::conversation(&room, &call.user_id)),
+            room: MessageField::some(adapter_chatwire::conversation(&room, caller.user())),
             ..Default::default()
         }))
     }
@@ -86,15 +86,15 @@ impl Chat for ChatHandler {
         ctx: RequestContext,
         _request: ServiceRequest<'_, ListDmsRequest>,
     ) -> ServiceResult<ListDmsResponse> {
-        let call = self.auth.authenticate(&ctx).await?;
+        let caller = self.auth.authenticate(&ctx).await?;
         let dms = self
             .module
-            .list_dms(&call.user_id)
+            .list_dms(caller.user())
             .await
             .map_err(|err| map_chat_error("list dms", err))?;
         let out = dms
             .iter()
-            .map(|r| adapter_chatwire::conversation(r, &call.user_id))
+            .map(|r| adapter_chatwire::conversation(r, caller.user()))
             .collect();
         Ok(Response::new(ListDmsResponse {
             dms: out,
@@ -107,14 +107,14 @@ impl Chat for ChatHandler {
         ctx: RequestContext,
         request: ServiceRequest<'_, OpenDmRequest>,
     ) -> ServiceResult<OpenDmResponse> {
-        let call = self.auth.authenticate(&ctx).await?;
+        let caller = self.auth.authenticate(&ctx).await?;
         let dm = self
             .module
-            .open_dm(&call.user_id, request.other_user_id)
+            .open_dm(caller.user(), request.other_user_id)
             .await
             .map_err(|err| map_chat_error("open dm", err))?;
         Ok(Response::new(OpenDmResponse {
-            dm: MessageField::some(adapter_chatwire::conversation(&dm, &call.user_id)),
+            dm: MessageField::some(adapter_chatwire::conversation(&dm, caller.user())),
             ..Default::default()
         }))
     }
@@ -124,10 +124,10 @@ impl Chat for ChatHandler {
         ctx: RequestContext,
         request: ServiceRequest<'_, AuthorizeTopicRequest>,
     ) -> ServiceResult<AuthorizeTopicResponse> {
-        let call = self.auth.authenticate(&ctx).await?;
+        let caller = self.auth.authenticate(&ctx).await?;
         let issued = self
             .module
-            .authorize_topic(&call.user_id, request.topic, request.session_id)
+            .authorize_topic(caller.user(), request.topic, request.session_id)
             .await
             .map_err(|err| map_chat_error("authorize chat topic", err))?;
         Ok(Response::new(AuthorizeTopicResponse {
@@ -142,11 +142,11 @@ impl Chat for ChatHandler {
         ctx: RequestContext,
         request: ServiceRequest<'_, ListMessagesRequest>,
     ) -> ServiceResult<ListMessagesResponse> {
-        let call = self.auth.authenticate(&ctx).await?;
+        let caller = self.auth.authenticate(&ctx).await?;
         let msgs = self
             .module
             .list_messages(
-                &call.user_id,
+                caller.user(),
                 request.room_id,
                 request.before_id,
                 request.limit,
@@ -165,10 +165,10 @@ impl Chat for ChatHandler {
         ctx: RequestContext,
         request: ServiceRequest<'_, SendMessageRequest>,
     ) -> ServiceResult<SendMessageResponse> {
-        let call = self.auth.authenticate(&ctx).await?;
+        let caller = self.auth.authenticate(&ctx).await?;
         let (msg, delivered) = self
             .module
-            .send_message(&call.user_id, request.room_id, request.body)
+            .send_message(caller.user(), request.room_id, request.body)
             .await
             .map_err(|err| map_chat_error("send message", err))?;
         Ok(Response::new(SendMessageResponse {
@@ -183,10 +183,10 @@ impl Chat for ChatHandler {
         ctx: RequestContext,
         _request: ServiceRequest<'_, GetProfileRequest>,
     ) -> ServiceResult<GetProfileResponse> {
-        let call = self.auth.authenticate(&ctx).await?;
+        let caller = self.auth.authenticate(&ctx).await?;
         let profile = self
             .module
-            .get_profile(&call.user_id)
+            .get_profile(caller.user())
             .await
             .map_err(|err| map_chat_error("get chat profile", err))?;
         Ok(Response::new(GetProfileResponse {
@@ -200,10 +200,10 @@ impl Chat for ChatHandler {
         ctx: RequestContext,
         request: ServiceRequest<'_, SetNicknameRequest>,
     ) -> ServiceResult<SetNicknameResponse> {
-        let call = self.auth.authenticate(&ctx).await?;
+        let caller = self.auth.authenticate(&ctx).await?;
         let profile = self
             .module
-            .set_nickname(&call.user_id, request.nickname)
+            .set_nickname(caller.user(), request.nickname)
             .await
             .map_err(|err| map_chat_error("set chat nickname", err))?;
         Ok(Response::new(SetNicknameResponse {

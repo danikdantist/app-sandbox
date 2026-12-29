@@ -12,7 +12,7 @@ use module_notify::NotifyModule;
 use module_relay::RelayModule;
 use module_room::{RoomModule, DEMO_TOPIC, PRESENCE_TOPIC, PUBLIC_LOBBY};
 use module_wscommon::{WsCommonModule, LAB_TOPIC};
-use sandbox_app::{ReadyCheck, ServerOptions};
+use sandbox_app::{ReadyCheck, RelayOptions, ServerOptions};
 use sandbox_proto::connect::sandbox::hello::v1::HelloClient;
 use sandbox_proto::connect::sandbox::notify::v1::NotifyClient;
 use sandbox_proto::connect::sandbox::relay::v1::RelayClient;
@@ -26,7 +26,7 @@ use sandbox_proto::proto::sandbox::wscommon::v1::{
     AuthorizeLabRequest, EchoEvent as ProtoEchoEvent, EchoManyRequest, EchoRequest,
 };
 
-use support::{bearer_options, fixed_now, mint_jwt, FakePush, FakeSso, PushCall, TestServer, AUDIENCE, ISSUER};
+use support::{bearer_options, fixed_now, mint_jwt, FakePush, FakeSso, PushCall, TestServer, AUDIENCE, CLIENT_ID, ISSUER};
 
 #[tokio::test]
 async fn hello_accepts_valid_token_and_picks_up_rotated_key() {
@@ -34,7 +34,7 @@ async fn hello_accepts_valid_token_and_picks_up_rotated_key() {
     let k1 = sso.publish("k1", 1);
     let hello = Arc::new(HelloModule::new("Rust", Some(Arc::new(fixed_now))).unwrap());
     let srv = TestServer::start(ServerOptions {
-        verifier: sso.verifier(),
+        authenticator: sso.authenticator(),
         hello: Some(hello),
         relay: None,
         notify: None,
@@ -71,7 +71,7 @@ async fn hello_rejects_bad_tokens_and_reports_sso_unavailable() {
     let other_key = p256::ecdsa::SigningKey::from_bytes(&[7u8; 32].into()).unwrap();
     let hello = Arc::new(HelloModule::new("Rust", Some(Arc::new(fixed_now))).unwrap());
     let srv = TestServer::start(ServerOptions {
-        verifier: sso.verifier(),
+        authenticator: sso.authenticator(),
         hello: Some(hello),
         relay: None,
         notify: None,
@@ -96,23 +96,27 @@ async fn hello_rejects_bad_tokens_and_reports_sso_unavailable() {
         ("garbage", "Bearer not.a.jwt".into()),
         (
             "wrong audience",
-            format!("Bearer {}", mint_jwt("k1", &k1, ISSUER, "api://other", "u1", now + 60)),
+            format!("Bearer {}", mint_jwt("k1", &k1, ISSUER, "api://other", CLIENT_ID, "u1", now + 60)),
+        ),
+        (
+            "wrong client",
+            format!("Bearer {}", mint_jwt("k1", &k1, ISSUER, AUDIENCE, "app-other", "u1", now + 60)),
         ),
         (
             "wrong issuer",
-            format!("Bearer {}", mint_jwt("k1", &k1, "https://evil.test", AUDIENCE, "u1", now + 60)),
+            format!("Bearer {}", mint_jwt("k1", &k1, "https://evil.test", AUDIENCE, CLIENT_ID, "u1", now + 60)),
         ),
         (
             "expired",
-            format!("Bearer {}", mint_jwt("k1", &k1, ISSUER, AUDIENCE, "u1", now - 60)),
+            format!("Bearer {}", mint_jwt("k1", &k1, ISSUER, AUDIENCE, CLIENT_ID, "u1", now - 60)),
         ),
         (
             "unknown kid",
-            format!("Bearer {}", mint_jwt("missing", &k1, ISSUER, AUDIENCE, "u1", now + 60)),
+            format!("Bearer {}", mint_jwt("missing", &k1, ISSUER, AUDIENCE, CLIENT_ID, "u1", now + 60)),
         ),
         (
             "forged signature",
-            format!("Bearer {}", mint_jwt("k1", &other_key, ISSUER, AUDIENCE, "u1", now + 60)),
+            format!("Bearer {}", mint_jwt("k1", &other_key, ISSUER, AUDIENCE, CLIENT_ID, "u1", now + 60)),
         ),
     ];
 
@@ -122,6 +126,7 @@ async fn hello_rejects_bad_tokens_and_reports_sso_unavailable() {
             .await
             .expect_err(name);
         assert_eq!(err.code, ErrorCode::Unauthenticated, "case {name}");
+        assert_eq!(err.message.as_deref(), Some("authentication failed"), "case {name}");
     }
 
     // When SSO becomes unreachable for an unknown kid, the API answers Unavailable.
@@ -131,7 +136,7 @@ async fn hello_rejects_bad_tokens_and_reports_sso_unavailable() {
     sso_down.set_unavailable(true);
 
     let srv_down = TestServer::start(ServerOptions {
-        verifier: sso_down.verifier(),
+        authenticator: sso_down.authenticator(),
         hello: Some(Arc::new(HelloModule::new("Rust", None).unwrap())),
         relay: None,
         notify: None,
@@ -151,6 +156,7 @@ async fn hello_rejects_bad_tokens_and_reports_sso_unavailable() {
         .await
         .expect_err("sso unavailable");
     assert_eq!(err.code, ErrorCode::Unavailable);
+    assert_eq!(err.message.as_deref(), Some("authentication service is unavailable"));
 }
 
 #[tokio::test]
@@ -161,7 +167,7 @@ async fn relay_calls_peer_over_h2c_grpc_and_forwards_token() {
 
     // Simulated sibling Go backend serving Hello.Greet over h2c gRPC.
     let peer_srv = TestServer::start(ServerOptions {
-        verifier: sso.verifier(),
+        authenticator: sso.authenticator(),
         hello: Some(Arc::new(HelloModule::new("Go", Some(Arc::new(fixed_now))).unwrap())),
         relay: None,
         notify: None,
@@ -176,9 +182,9 @@ async fn relay_calls_peer_over_h2c_grpc_and_forwards_token() {
     let peer_client = Arc::new(PeerClient::new(&peer_srv.base_url).unwrap());
     let relay = Arc::new(RelayModule::new("Rust", "Go", peer_client).unwrap());
     let srv = TestServer::start(ServerOptions {
-        verifier: sso.verifier(),
+        authenticator: sso.authenticator(),
         hello: None,
-        relay: Some(relay),
+        relay: Some(RelayOptions { module: relay, tokens: sso.authenticator() }),
         notify: None,
         room: None,
         wscommon: None,
@@ -206,9 +212,9 @@ async fn relay_calls_peer_over_h2c_grpc_and_forwards_token() {
     let no_peer = Arc::new(PeerClient::new("").unwrap());
     let relay_no_peer = Arc::new(RelayModule::new("Rust", "Go", no_peer).unwrap());
     let srv_no_peer = TestServer::start(ServerOptions {
-        verifier: sso.verifier(),
+        authenticator: sso.authenticator(),
         hello: None,
-        relay: Some(relay_no_peer),
+        relay: Some(RelayOptions { module: relay_no_peer, tokens: sso.authenticator() }),
         notify: None,
         room: None,
         wscommon: None,
@@ -254,7 +260,7 @@ async fn notify_room_and_wscommon_endpoints() {
     ));
 
     let srv = TestServer::start(ServerOptions {
-        verifier: sso.verifier(),
+        authenticator: sso.authenticator(),
         hello: None,
         relay: None,
         notify: Some(notify),
@@ -455,7 +461,7 @@ async fn healthz_and_readyz_probes() {
     let sso = FakeSso::new();
     let failing: ReadyCheck = Arc::new(|| Box::pin(async { Err("db down".to_string()) }));
     let srv = TestServer::start(ServerOptions {
-        verifier: sso.verifier(),
+        authenticator: sso.authenticator(),
         hello: None,
         relay: None,
         notify: None,
@@ -484,7 +490,7 @@ async fn healthz_and_readyz_probes() {
 
     let ok_ready: ReadyCheck = Arc::new(|| Box::pin(async { Ok(()) }));
     let srv_ok = TestServer::start(ServerOptions {
-        verifier: sso.verifier(),
+        authenticator: sso.authenticator(),
         hello: None,
         relay: None,
         notify: None,

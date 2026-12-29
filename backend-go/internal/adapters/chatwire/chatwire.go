@@ -7,12 +7,12 @@ import (
 
 	chatv1 "dim/app-sandbox-backend/gen/sandbox/chat/v1"
 	"dim/app-sandbox-backend/internal/modules/chat"
-	"dim/app-sandbox-backend/internal/platform/auth"
+	"dim/auth"
 )
 
 // Profile maps a chat profile to the wire type.
 func Profile(p chat.Profile) *chatv1.Profile {
-	return &chatv1.Profile{UserId: string(p.UserID()), Nickname: string(p.Nickname())}
+	return &chatv1.Profile{UserId: p.UserID().String(), Nickname: string(p.Nickname())}
 }
 
 // Conversation maps a room to the wire type as seen by viewerID.
@@ -24,7 +24,9 @@ func Conversation(r chat.Room, viewerID auth.UserID) *chatv1.Conversation {
 	}
 	if r.IsDM() {
 		c.Kind = chatv1.RoomKind_ROOM_KIND_DM
-		c.OtherUserId = string(r.OtherMember(viewerID))
+		if other, ok := r.OtherMember(viewerID); ok {
+			c.OtherUserId = other.String()
+		}
 		return c
 	}
 	c.Kind = chatv1.RoomKind_ROOM_KIND_ROOM
@@ -37,7 +39,7 @@ func Message(m chat.Message) *chatv1.ChatMessage {
 	return &chatv1.ChatMessage{
 		Id:       string(m.ID()),
 		RoomId:   string(m.RoomID()),
-		AuthorId: string(m.AuthorID()),
+		AuthorId: m.AuthorID().String(),
 		Body:     string(m.Body()),
 		SentAt:   timestamppb.New(m.CreatedAt()),
 	}
@@ -47,7 +49,7 @@ func Message(m chat.Message) *chatv1.ChatMessage {
 func DMNotice(n chat.DMNotice) *chatv1.DmNotice {
 	return &chatv1.DmNotice{
 		RoomId:      string(n.RoomID),
-		FromUserId:  string(n.FromUserID),
+		FromUserId:  n.FromUserID.String(),
 		DisplayName: string(n.DisplayName),
 		Preview:     n.Preview,
 		SentAt:      timestamppb.New(n.SentAt),

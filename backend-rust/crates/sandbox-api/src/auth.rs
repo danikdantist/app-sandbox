@@ -1,100 +1,49 @@
-//! Bearer JWT verification for Connect and gRPC handlers.
+//! The sign-in boundary of the API: handlers learn who is calling and nothing about how the caller proved it.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use connectrpc::{ConnectError, ErrorCode, RequestContext};
-use dim_auth::{AuthError, Principal, TokenVerifier, UserId};
-use http::header::AUTHORIZATION;
+use dim_auth::{AuthError, Principal};
+use http::HeaderMap;
 
-/// Narrow verification port so handlers and tests do not depend on a concrete JWKS transport.
+/// Answers who sent a request. How the request proves it is known only to the implementation, which the composition
+/// root chooses.
 #[async_trait]
-pub trait TokenVerifierPort: Send + Sync + 'static {
-    async fn verify(&self, raw_token: &str) -> Result<Principal, AuthError>;
+pub trait Authenticator: Send + Sync + 'static {
+    async fn authenticate(&self, headers: &HeaderMap) -> Result<Principal, AuthError>;
 }
 
-#[async_trait]
-impl TokenVerifierPort for TokenVerifier {
-    async fn verify(&self, raw_token: &str) -> Result<Principal, AuthError> {
-        self.verify(raw_token).await
-    }
-}
-
-/// Verified caller extracted from the `Authorization: Bearer …` header.
-#[derive(Debug, Clone)]
-pub struct AuthenticatedCall {
-    pub user_id: UserId,
-    pub bearer_token: String,
-}
-
-/// Verifies every incoming RPC against the configured SSO verifier.
+/// Lets an RPC through only when the authenticator names its caller.
 #[derive(Clone)]
 pub struct AuthGuard {
-    verifier: Arc<dyn TokenVerifierPort>,
+    authenticator: Arc<dyn Authenticator>,
 }
 
 impl AuthGuard {
-    pub fn new(verifier: Arc<dyn TokenVerifierPort>) -> Self {
-        Self { verifier }
+    pub fn new(authenticator: Arc<dyn Authenticator>) -> Self {
+        Self { authenticator }
     }
 
-    /// Extracts and verifies the bearer token from `ctx`.
+    /// Returns the caller of the request in `ctx`.
     ///
-    /// Invalid or missing tokens produce [`ErrorCode::Unauthenticated`]; transient JWKS failures
-    /// produce [`ErrorCode::Unavailable`].
-    pub async fn authenticate(
-        &self,
-        ctx: &RequestContext,
-    ) -> Result<AuthenticatedCall, ConnectError> {
-        let header = ctx
-            .headers()
-            .get(AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-        let token = parse_bearer(header)
-            .ok_or_else(|| ConnectError::new(ErrorCode::Unauthenticated, "missing bearer token"))?;
-        match self.verifier.verify(token).await {
-            Ok(principal) => Ok(AuthenticatedCall {
-                user_id: principal.user().clone(),
-                bearer_token: token.to_string(),
-            }),
-            Err(err) if err.is_temporary() => {
-                tracing::warn!(error = %err, "sso keys unavailable");
-                Err(ConnectError::new(
-                    ErrorCode::Unavailable,
-                    "authentication service is unavailable",
-                ))
-            }
-            Err(_) => Err(ConnectError::new(
-                ErrorCode::Unauthenticated,
-                "invalid access token",
-            )),
-        }
-    }
-}
-
-/// Parses `Authorization: Bearer <token>` matching the scheme case-insensitively.
-fn parse_bearer(header: &str) -> Option<&str> {
-    let mut parts = header.splitn(2, ' ');
-    let scheme = parts.next()?;
-    let token = parts.next()?.trim();
-    if scheme.eq_ignore_ascii_case("bearer") && !token.is_empty() {
-        Some(token)
-    } else {
-        None
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_bearer_case_insensitively() {
-        assert_eq!(parse_bearer("Bearer abc.def.ghi"), Some("abc.def.ghi"));
-        assert_eq!(parse_bearer("bearer  tok "), Some("tok"));
-        assert_eq!(parse_bearer("Basic abc"), None);
-        assert_eq!(parse_bearer("Bearer "), None);
-        assert_eq!(parse_bearer(""), None);
+    /// An unreachable SSO produces [`ErrorCode::Unavailable`], any other refusal [`ErrorCode::Unauthenticated`].
+    /// The cause goes to the log only.
+    pub async fn authenticate(&self, ctx: &RequestContext) -> Result<Principal, ConnectError> {
+        self.authenticator
+            .authenticate(ctx.headers())
+            .await
+            .map_err(|error| {
+                if error.is_temporary() {
+                    tracing::warn!(%error, "cannot authenticate");
+                    ConnectError::new(
+                        ErrorCode::Unavailable,
+                        "authentication service is unavailable",
+                    )
+                } else {
+                    tracing::debug!(%error, "request refused");
+                    ConnectError::new(ErrorCode::Unauthenticated, "authentication failed")
+                }
+            })
     }
 }

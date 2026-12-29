@@ -18,11 +18,15 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
-	"dim/app-sandbox-backend/internal/platform/auth"
+	"dim/app-sandbox-backend/internal/api"
+	"dim/auth"
 )
 
 // Audience is the audience the sandbox accepts in access tokens.
 const Audience = "api://app-sandbox"
+
+// ClientID is the application the sandbox accepts tokens of.
+const ClientID = "app-sandbox"
 
 // FixedNow is the clock the modules use in tests, so greetings and toasts have stable text.
 var FixedNow = time.Date(2026, 11, 21, 10, 0, 7, 0, time.UTC)
@@ -109,6 +113,8 @@ type TokenSpec struct {
 	Expires  time.Time
 	// Subject defaults to "user-1" when empty.
 	Subject string
+	// Client defaults to ClientID when empty.
+	Client string
 }
 
 // Mint signs spec as an ES256 token.
@@ -118,12 +124,17 @@ func Mint(t *testing.T, spec TokenSpec) string {
 	if sub == "" {
 		sub = "user-1"
 	}
+	client := spec.Client
+	if client == "" {
+		client = ClientID
+	}
 	claims := jwt.MapClaims{
-		"iss": spec.Issuer,
-		"aud": spec.Audience,
-		"sub": sub,
-		"exp": jwt.NewNumericDate(spec.Expires),
-		"iat": jwt.NewNumericDate(time.Now()),
+		"iss":       spec.Issuer,
+		"aud":       spec.Audience,
+		"sub":       sub,
+		"client_id": client,
+		"exp":       jwt.NewNumericDate(spec.Expires),
+		"iat":       jwt.NewNumericDate(time.Now()),
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodES256, claims)
 	token.Header["kid"] = spec.Kid
@@ -134,10 +145,34 @@ func Mint(t *testing.T, spec TokenSpec) string {
 	return signed
 }
 
-// NewVerifier builds the sandbox's token verifier against sso. Keys are refetched on every unknown kid.
-func NewVerifier(sso *SSO) *auth.Verifier {
-	keys := auth.NewKeyCache(auth.KeyCacheConfig{JWKSURL: sso.JWKSURL(), Client: sso.Client()})
-	return auth.NewVerifier(keys, sso.URL, Audience)
+// NewVerifier builds the sandbox's token verifier against sso, with the policy of the composition root.
+func NewVerifier(t *testing.T, sso *SSO, opts ...auth.Option) *auth.Verifier {
+	t.Helper()
+	verifier, err := auth.NewVerifier(auth.Config{
+		Issuer:         sso.URL,
+		Audience:       Audience,
+		JWKSURL:        sso.JWKSURL(),
+		AllowedClients: []string{ClientID},
+	}, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return verifier
+}
+
+// NewAuthenticator builds the authenticator of the API over NewVerifier.
+func NewAuthenticator(t *testing.T, sso *SSO, opts ...auth.Option) *api.BearerAuthenticator {
+	t.Helper()
+	return api.NewBearerAuthenticator(NewVerifier(t, sso, opts...))
+}
+
+// User returns the id of a test user. It panics on text that is not a valid id.
+func User(raw string) auth.UserID {
+	id, err := auth.ParseUserID(raw)
+	if err != nil {
+		panic(err)
+	}
+	return id
 }
 
 func encodeCoordinate(v *big.Int) string {

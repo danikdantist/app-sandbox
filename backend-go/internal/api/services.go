@@ -5,7 +5,7 @@ import (
 
 	"dim/app-sandbox-backend/internal/modules/chat"
 	"dim/app-sandbox-backend/internal/modules/relay"
-	"dim/app-sandbox-backend/internal/platform/auth"
+	"dim/auth"
 )
 
 // The handlers depend on these ports, which list only the calls each handler makes. They are declared here,

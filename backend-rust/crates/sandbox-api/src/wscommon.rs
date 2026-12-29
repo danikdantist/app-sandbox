@@ -37,10 +37,10 @@ impl WsCommon for WsCommonHandler {
         ctx: RequestContext,
         _request: ServiceRequest<'_, EchoRequest>,
     ) -> ServiceResult<EchoResponse> {
-        let call = self.auth.authenticate(&ctx).await?;
+        let caller = self.auth.authenticate(&ctx).await?;
         let delivered = self
             .module
-            .echo(&call.user_id)
+            .echo(caller.user())
             .await
             .map_err(|err| map_wscommon_error("wscommon echo", err))?;
         Ok(Response::new(EchoResponse {

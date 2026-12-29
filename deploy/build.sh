@@ -12,7 +12,8 @@ libs="$DIM_PLATFORM_DIR/libs"
 
 # The Go and frontend Dockerfiles need proto/ in the context, so their build root is the application folder.
 build sandbox "$app" -f "$app/backend-go/Dockerfile" \
-  --build-context "contracts=$contracts" --build-context "dim-ws=$libs/dim-ws" --build-context "dim-fast=$libs/dim-fast-go"
+  --build-context "contracts=$contracts" --build-context "dim-auth=$libs/dim-auth-go" \
+  --build-context "dim-ws=$libs/dim-ws" --build-context "dim-fast=$libs/dim-fast-go"
 build sandbox-rust "$app/backend-rust" \
   --build-context "contracts=$contracts" --build-context "dim-auth=$libs/dim-auth-rust" \
   --build-context "dim-ws=$libs/dim-ws-rust" --build-context "dim-fast=$libs/dim-fast-rust"

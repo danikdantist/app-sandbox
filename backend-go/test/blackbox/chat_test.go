@@ -37,8 +37,8 @@ func chatAPI(t *testing.T, sso *support.SSO, pushURL string, store chat.Store) h
 		t.Fatal(err)
 	}
 	return server.New(server.Options{
-		Verifier: support.NewVerifier(sso),
-		Chat:     module,
+		Authenticator: support.NewAuthenticator(t, sso),
+		Chat:          module,
 	})
 }
 

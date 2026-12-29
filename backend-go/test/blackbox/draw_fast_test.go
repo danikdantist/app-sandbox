@@ -29,7 +29,7 @@ func startDraw(t *testing.T, serverTimeout time.Duration) (*httptest.Server, fun
 	t.Helper()
 	sso := support.NewSSO(t)
 	signer := sso.Publish(t, "k1")
-	verifier := support.NewVerifier(sso)
+	verifier := support.NewVerifier(t, sso)
 
 	cfg := fast.Config{
 		PublicWebSocketURL:    "wss://sandbox.test/api/draw/ws",
@@ -45,7 +45,7 @@ func startDraw(t *testing.T, serverTimeout time.Duration) (*httptest.Server, fun
 	}
 	t.Cleanup(func() { _ = fastServer.Close() })
 
-	srv := httptest.NewUnstartedServer(server.New(server.Options{Verifier: verifier, Fast: fastServer}))
+	srv := httptest.NewUnstartedServer(server.New(server.Options{Authenticator: api.NewBearerAuthenticator(verifier), Fast: fastServer}))
 	if serverTimeout > 0 {
 		srv.Config.ReadTimeout = serverTimeout
 		srv.Config.WriteTimeout = serverTimeout

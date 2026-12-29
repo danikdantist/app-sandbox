@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"time"
 
-	"dim/app-sandbox-backend/internal/platform/auth"
 	"dim/app-sandbox-backend/internal/platform/session"
 	"dim/app-sandbox-backend/internal/topics"
+	"dim/auth"
 )
 
 // ErrBadInput means the request fields are invalid.

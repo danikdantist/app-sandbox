@@ -12,12 +12,13 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use chrono::{DateTime, FixedOffset, TimeZone};
 use connectrpc::client::{CallOptions, ClientConfig, HttpClient};
-use dim_auth::{BoxFuture, Jwk, JwksCache, JwksSource, SourceError, TokenVerifier};
+use dim_auth::{AppId, BoxFuture, Jwk, JwksCache, JwksSource, SourceError, TokenVerifier};
 use dim_ws::Envelope;
 use http::header::{HeaderValue, AUTHORIZATION};
 use http::Uri;
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{Signature, SigningKey};
+use sandbox_api::BearerAuthenticator;
 use sandbox_app::{build_router, serve_h2c, ServerOptions};
 use serde_json::json;
 use tokio::net::TcpListener;
@@ -25,6 +26,7 @@ use tokio::sync::watch;
 
 pub const ISSUER: &str = "https://sso.test";
 pub const AUDIENCE: &str = "api://app-sandbox";
+pub const CLIENT_ID: &str = "app-sandbox";
 
 pub fn fixed_now() -> DateTime<FixedOffset> {
     FixedOffset::east_opt(0)
@@ -62,11 +64,14 @@ impl FakeSso {
     pub fn verifier(self: &Arc<Self>) -> Arc<TokenVerifier> {
         let source: Arc<dyn JwksSource> = Arc::clone(self) as Arc<dyn JwksSource>;
         let cache = Arc::new(JwksCache::new(source, Duration::ZERO));
-        Arc::new(TokenVerifier::new(
-            ISSUER.to_string(),
-            AUDIENCE.to_string(),
-            cache,
-        ))
+        Arc::new(
+            TokenVerifier::new(ISSUER.to_string(), AUDIENCE.to_string(), cache)
+                .allow_clients([AppId::parse(CLIENT_ID).unwrap()]),
+        )
+    }
+
+    pub fn authenticator(self: &Arc<Self>) -> Arc<BearerAuthenticator> {
+        Arc::new(BearerAuthenticator::new(self.verifier()))
     }
 
     pub fn token(&self, kid: &str, key: &SigningKey, sub: &str) -> String {
@@ -79,7 +84,7 @@ impl FakeSso {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs() as i64;
-        mint_jwt(kid, key, ISSUER, AUDIENCE, sub, now + seconds)
+        mint_jwt(kid, key, ISSUER, AUDIENCE, CLIENT_ID, sub, now + seconds)
     }
 }
 
@@ -113,6 +118,7 @@ pub fn mint_jwt(
     key: &SigningKey,
     issuer: &str,
     audience: &str,
+    client_id: &str,
     sub: &str,
     exp: i64,
 ) -> String {
@@ -124,6 +130,7 @@ pub fn mint_jwt(
             "iss": issuer,
             "aud": [audience],
             "sub": sub,
+            "client_id": client_id,
             "exp": exp,
             "iat": exp - 300,
         }))

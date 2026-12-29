@@ -154,7 +154,7 @@ async fn draw_board_works_over_websocket_and_webtransport_with_cert_pinning() {
             .await;
     });
 
-    let mut opts = ServerOptions::with_verifier(sso.verifier());
+    let mut opts = ServerOptions::with_authenticator(sso.authenticator());
     opts.fast = Some(Arc::clone(&fast_server));
     let srv = TestServer::start(opts).await;
 
@@ -323,7 +323,7 @@ async fn draw_socket_ends_with_its_token_unless_renewed() {
         },
     )
     .unwrap();
-    let mut opts = ServerOptions::with_verifier(sso.verifier());
+    let mut opts = ServerOptions::with_authenticator(sso.authenticator());
     opts.fast = Some(Arc::clone(&fast_server));
     let srv = TestServer::start(opts).await;
     let ws_url = format!("ws://{}/draw/ws", srv.addr);
@@ -370,6 +370,63 @@ async fn draw_socket_ends_with_its_token_unless_renewed() {
         .unwrap();
     let (_, raw_snap) = ws_read_frame(&mut renewed).await;
     assert_eq!(Envelope::decode_from_slice(&raw_snap).unwrap().in_reply_to, 2);
+
+    fast_server.close();
+}
+
+/// A renewal may move the end of a connection, never its owner.
+#[tokio::test]
+async fn draw_socket_closes_on_renewal_of_another_user() {
+    let sso = FakeSso::new();
+    let k1 = sso.publish("k1", 23);
+
+    let fast_cfg = FastConfig {
+        public_websocket_url: "wss://sandbox.test/api/rust/draw/ws".into(),
+        ..FastConfig::default()
+    };
+    let board = Arc::new(DrawModule::new(Arc::new(DrawRoom::new(snapshot_budget(
+        fast_cfg.max_outbound_reliable,
+    )))));
+    let fast_server = FastServer::new(
+        fast_cfg,
+        FastOptions {
+            authenticator: Arc::new(FastTokenAuthenticator::new(sso.verifier())),
+            on_connect: adapter_fast::serve_draw(board),
+            certificate_hashes: None,
+            now: None,
+        },
+    )
+    .unwrap();
+    let mut opts = ServerOptions::with_authenticator(sso.authenticator());
+    opts.fast = Some(Arc::clone(&fast_server));
+    let srv = TestServer::start(opts).await;
+
+    let ws_url = format!("ws://{}/draw/ws", srv.addr);
+    let mut socket = ws_connect_and_auth(&ws_url, &sso.token("k1", &k1, "alice")).await;
+    let reauth = Envelope {
+        request_id: 0,
+        payload: Some(pack_any(&Reauth {
+            credentials: sso.token("k1", &k1, "mallory").into_bytes(),
+            ..Default::default()
+        }))
+        .into(),
+        ..Default::default()
+    };
+    socket
+        .send(ws_reliable_frame(&reauth.encode_to_vec()))
+        .await
+        .unwrap();
+
+    let closed = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            match socket.next().await {
+                None | Some(Err(_)) | Some(Ok(WsMessage::Close(_))) => return,
+                Some(Ok(_)) => {}
+            }
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "a renewal for another user kept the socket open");
 
     fast_server.close();
 }

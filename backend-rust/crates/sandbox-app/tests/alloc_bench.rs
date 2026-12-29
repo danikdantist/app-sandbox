@@ -32,7 +32,7 @@ async fn hello_load_allocator() {
     let k1 = sso.publish("k1", 1);
     let hello = Arc::new(HelloModule::new("Rust", None).unwrap());
     let srv = TestServer::start(ServerOptions {
-        verifier: sso.verifier(),
+        authenticator: sso.authenticator(),
         hello: Some(hello),
         relay: None,
         notify: None,

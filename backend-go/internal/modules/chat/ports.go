@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"dim/app-sandbox-backend/internal/platform/auth"
+	"dim/auth"
 )
 
 // LinePublisher delivers a stored line to every socket subscribed to the room's private topic. It reports

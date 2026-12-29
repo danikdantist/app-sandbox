@@ -30,8 +30,8 @@ func roomAPI(t *testing.T, sso *support.SSO, pushURL, secret string) http.Handle
 		t.Fatal(err)
 	}
 	return server.New(server.Options{
-		Verifier: support.NewVerifier(sso),
-		Rooms:    module,
+		Authenticator: support.NewAuthenticator(t, sso),
+		Rooms:         module,
 	})
 }
 

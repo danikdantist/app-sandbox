@@ -3,12 +3,13 @@ package chat
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"dim/app-sandbox-backend/internal/platform/auth"
+	"dim/auth"
 )
 
 // PostgresStore is the production Store.
@@ -36,7 +37,7 @@ func (s *PostgresStore) CreateRoom(ctx context.Context, room Room) error {
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO chat_rooms (id, kind, title, pair_key, created_by, created_at)
 		VALUES ($1::uuid, 'room', $2, NULL, $3, $4)`,
-		room.ID(), room.Title(), room.CreatedBy(), room.CreatedAt())
+		room.ID(), room.Title(), room.CreatedBy().String(), room.CreatedAt())
 	return err
 }
 
@@ -51,7 +52,7 @@ func (s *PostgresStore) ListDMs(ctx context.Context, userID auth.UserID) ([]Room
 		INNER JOIN chat_dm_members m ON m.room_id = r.id
 		WHERE r.kind = 'dm'
 		GROUP BY r.id
-		ORDER BY r.created_at ASC`, userID)
+		ORDER BY r.created_at ASC`, userID.String())
 	if err != nil {
 		return nil, err
 	}
@@ -59,17 +60,16 @@ func (s *PostgresStore) ListDMs(ctx context.Context, userID auth.UserID) ([]Room
 
 	out := make([]Room, 0)
 	for rows.Next() {
-		var (
-			id, kind, title, pairKey string
-			createdBy                auth.UserID
-			createdAt                time.Time
-			members                  []string
-		)
-		if err := rows.Scan(&id, &kind, &title, &pairKey, &createdBy, &createdAt, &members); err != nil {
+		var rawMembers []string
+		room, err := scanRoom(rows, &rawMembers)
+		if err != nil {
 			return nil, err
 		}
-		room := RestoreRoom(RoomID(id), RoomKind(kind), Title(title), pairKey, createdBy, createdAt)
-		out = append(out, room.withMembers(toUserIDs(members)))
+		members, err := parseMembers(rawMembers)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, room.withMembers(members))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -77,12 +77,16 @@ func (s *PostgresStore) ListDMs(ctx context.Context, userID auth.UserID) ([]Room
 	return out, nil
 }
 
-func toUserIDs(raw []string) Members {
+func parseMembers(raw []string) (Members, error) {
 	out := make(Members, 0, len(raw))
-	for _, id := range raw {
-		out = append(out, auth.UserID(id))
+	for _, stored := range raw {
+		id, err := auth.ParseUserID(stored)
+		if err != nil {
+			return nil, fmt.Errorf("stored DM member: %w", err)
+		}
+		out = append(out, id)
 	}
-	return out
+	return out, nil
 }
 
 func (s *PostgresStore) FindDMByPair(ctx context.Context, pairKey string) (Room, error) {
@@ -108,11 +112,11 @@ func (s *PostgresStore) CreateDM(ctx context.Context, room Room) error {
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO chat_rooms (id, kind, title, pair_key, created_by, created_at)
 		VALUES ($1::uuid, 'dm', NULL, $2, $3, $4)`,
-		room.ID(), room.PairKey(), room.CreatedBy(), room.CreatedAt()); err != nil {
+		room.ID(), room.PairKey(), room.CreatedBy().String(), room.CreatedAt()); err != nil {
 		return err
 	}
 	for _, uid := range room.Members() {
-		if _, err := tx.Exec(ctx, `INSERT INTO chat_dm_members (room_id, user_id) VALUES ($1::uuid, $2)`, room.ID(), uid); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO chat_dm_members (room_id, user_id) VALUES ($1::uuid, $2)`, room.ID(), uid.String()); err != nil {
 			return err
 		}
 	}
@@ -149,7 +153,7 @@ func (s *PostgresStore) InsertMessage(ctx context.Context, msg Message) error {
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO chat_messages (id, room_id, author_id, body, created_at)
 		VALUES ($1::uuid, $2::uuid, $3, $4, $5)`,
-		msg.ID(), msg.RoomID(), msg.AuthorID(), msg.Body(), msg.CreatedAt())
+		msg.ID(), msg.RoomID(), msg.AuthorID().String(), msg.Body(), msg.CreatedAt())
 	return err
 }
 
@@ -184,13 +188,16 @@ func (s *PostgresStore) ListMessages(ctx context.Context, roomID RoomID, before 
 	out := make([]Message, 0)
 	for rows.Next() {
 		var (
-			id, room  string
-			author    auth.UserID
-			body      Body
-			createdAt time.Time
+			id, room, rawAuthor string
+			body                Body
+			createdAt           time.Time
 		)
-		if err := rows.Scan(&id, &room, &author, &body, &createdAt); err != nil {
+		if err := rows.Scan(&id, &room, &rawAuthor, &body, &createdAt); err != nil {
 			return nil, err
+		}
+		author, err := auth.ParseUserID(rawAuthor)
+		if err != nil {
+			return nil, fmt.Errorf("stored message author: %w", err)
 		}
 		out = append(out, NewMessage(MessageID(id), RoomID(room), author, body, createdAt))
 	}
@@ -208,30 +215,29 @@ func (s *PostgresStore) dmMembers(ctx context.Context, roomID RoomID) (Members, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out Members
-	for rows.Next() {
-		var uid auth.UserID
-		if err := rows.Scan(&uid); err != nil {
-			return nil, err
-		}
-		out = append(out, uid)
+	raw, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	return parseMembers(raw)
 }
 
 type scannable interface {
 	Scan(dest ...any) error
 }
 
-func scanRoom(row scannable) (Room, error) {
+// scanRoom reads the room columns, and after them the extra columns the query selects.
+func scanRoom(row scannable, extra ...any) (Room, error) {
 	var (
-		id, kind, title, pairKey string
-		createdBy                auth.UserID
-		createdAt                time.Time
+		id, kind, title, pairKey, rawCreatedBy string
+		createdAt                              time.Time
 	)
-	if err := row.Scan(&id, &kind, &title, &pairKey, &createdBy, &createdAt); err != nil {
+	if err := row.Scan(append([]any{&id, &kind, &title, &pairKey, &rawCreatedBy, &createdAt}, extra...)...); err != nil {
 		return Room{}, err
+	}
+	createdBy, err := auth.ParseUserID(rawCreatedBy)
+	if err != nil {
+		return Room{}, fmt.Errorf("stored room creator: %w", err)
 	}
 	return RestoreRoom(RoomID(id), RoomKind(kind), Title(title), pairKey, createdBy, createdAt), nil
 }
@@ -257,16 +263,24 @@ func (s *PostgresStore) Nicknames(ctx context.Context, userIDs []auth.UserID) (m
 	if len(userIDs) == 0 {
 		return out, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT user_id, nickname FROM chat_nicknames WHERE user_id = ANY($1)`, userIDs)
+	raw := make([]string, 0, len(userIDs))
+	for _, id := range userIDs {
+		raw = append(raw, id.String())
+	}
+	rows, err := s.pool.Query(ctx, `SELECT user_id, nickname FROM chat_nicknames WHERE user_id = ANY($1)`, raw)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var userID auth.UserID
+		var rawUser string
 		var nickname Nickname
-		if err := rows.Scan(&userID, &nickname); err != nil {
+		if err := rows.Scan(&rawUser, &nickname); err != nil {
 			return nil, err
+		}
+		userID, err := auth.ParseUserID(rawUser)
+		if err != nil {
+			return nil, fmt.Errorf("stored nickname owner: %w", err)
 		}
 		out[userID] = nickname
 	}
@@ -279,6 +293,6 @@ func (s *PostgresStore) SetNickname(ctx context.Context, userID auth.UserID, nic
 		INSERT INTO chat_nicknames (user_id, nickname, updated_at)
 		VALUES ($1, $2, now())
 		ON CONFLICT (user_id) DO UPDATE SET nickname = EXCLUDED.nickname, updated_at = EXCLUDED.updated_at`,
-		userID, nickname)
+		userID.String(), nickname)
 	return err
 }

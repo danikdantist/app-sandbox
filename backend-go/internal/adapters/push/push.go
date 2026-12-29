@@ -15,7 +15,7 @@ import (
 	"dim/app-sandbox-backend/internal/modules/notify"
 	"dim/app-sandbox-backend/internal/modules/room"
 	"dim/app-sandbox-backend/internal/modules/wscommon"
-	"dim/app-sandbox-backend/internal/platform/auth"
+	"dim/auth"
 )
 
 // Transport is the part of the ws-common client that the adapter uses. The dim/ws client satisfies it.
@@ -42,12 +42,12 @@ func (p *Pusher) PublishLine(ctx context.Context, r chat.Room, msg chat.Message)
 
 // NotifyDM sends a DM notice to the recipient's user channel.
 func (p *Pusher) NotifyDM(ctx context.Context, userID auth.UserID, notice chat.DMNotice) (bool, error) {
-	return p.transport.SendToUser(ctx, string(userID), chat.UserEventDM, chatwire.DMNotice(notice))
+	return p.transport.SendToUser(ctx, userID.String(), chat.UserEventDM, chatwire.DMNotice(notice))
 }
 
 // SendToast sends a toast to the user's tabs.
 func (p *Pusher) SendToast(ctx context.Context, userID auth.UserID, toast notify.Toast) (bool, error) {
-	return p.transport.SendToUser(ctx, string(userID), notify.EventName, &notifyv1.Toast{
+	return p.transport.SendToUser(ctx, userID.String(), notify.EventName, &notifyv1.Toast{
 		Text:   toast.Text,
 		SentAt: timestamppb.New(toast.SentAt),
 	})
@@ -63,14 +63,14 @@ func (p *Pusher) PublishNotice(ctx context.Context, topic string, notice room.No
 
 // SendEcho sends an echo to one user.
 func (p *Pusher) SendEcho(ctx context.Context, userID auth.UserID, echo wscommon.Echo) (bool, error) {
-	return p.transport.SendToUser(ctx, string(userID), wscommon.EventName, echoEvent(echo))
+	return p.transport.SendToUser(ctx, userID.String(), wscommon.EventName, echoEvent(echo))
 }
 
 // BroadcastEcho sends an echo to several users.
 func (p *Pusher) BroadcastEcho(ctx context.Context, userIDs []auth.UserID, echo wscommon.Echo) (uint32, error) {
 	recipients := make([]string, 0, len(userIDs))
 	for _, id := range userIDs {
-		recipients = append(recipients, string(id))
+		recipients = append(recipients, id.String())
 	}
 	return p.transport.Broadcast(ctx, recipients, wscommon.EventName, echoEvent(echo))
 }

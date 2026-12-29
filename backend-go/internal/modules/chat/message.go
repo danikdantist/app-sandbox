@@ -3,7 +3,7 @@ package chat
 import (
 	"time"
 
-	"dim/app-sandbox-backend/internal/platform/auth"
+	"dim/auth"
 )
 
 // Message is one chat line. Its fields are private; NewMessage builds it, and stores read it back through the

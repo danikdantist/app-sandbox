@@ -7,7 +7,7 @@ use adapter_chat_pg::PostgresChatStore;
 use adapter_peer::PeerClient;
 use adapter_push::{Pusher, TicketSigner};
 use axum::Router as AxumRouter;
-use dim_auth::{HttpJwksSource, JwksCache, TokenVerifier};
+use dim_auth::{AppId, HttpJwksSource, JwksCache, TokenVerifier};
 use dim_fast::{
     load_pem_files, CertHashesFn, DevCertSet, FastServer, ServerOptions as FastServerOptions,
 };
@@ -19,13 +19,13 @@ use module_notify::NotifyModule;
 use module_relay::RelayModule;
 use module_room::RoomModule;
 use module_wscommon::WsCommonModule;
-use sandbox_api::FastTokenAuthenticator;
+use sandbox_api::{BearerAuthenticator, FastTokenAuthenticator};
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 use crate::config::Config;
-use crate::server::{build_router, serve_h2c, ReadyCheck, ServerOptions};
+use crate::server::{build_router, serve_h2c, ReadyCheck, RelayOptions, ServerOptions};
 
 /// Application identifier shared with `ws-common`.
 pub const APP_ID: &str = "app-sandbox";
@@ -76,11 +76,13 @@ impl App {
         if let Err(err) = jwks_cache.warm().await {
             tracing::warn!(error = %err, "initial jwks fetch failed; will retry on first request");
         }
-        let verifier = Arc::new(TokenVerifier::new(
-            cfg.issuer.clone(),
-            cfg.audience.clone(),
-            jwks_cache,
-        ));
+        // The API is closed to other applications: a token must be meant for this backend and issued to this app.
+        let app_id = AppId::parse(APP_ID).map_err(|e| AppError::Module(e.to_string()))?;
+        let verifier = Arc::new(
+            TokenVerifier::new(cfg.issuer.clone(), cfg.audience.clone(), jwks_cache)
+                .allow_clients([app_id]),
+        );
+        let authenticator = Arc::new(BearerAuthenticator::new(verifier.clone()));
 
         let pool = platform_db::open(&cfg.database_url).await?;
 
@@ -147,7 +149,7 @@ impl App {
         let fast_server = FastServer::new(
             cfg.fast.clone(),
             FastServerOptions {
-                authenticator: Arc::new(FastTokenAuthenticator::new(verifier.clone())),
+                authenticator: Arc::new(FastTokenAuthenticator::new(verifier)),
                 on_connect: adapter_fast::serve_draw(board),
                 certificate_hashes: cert_hashes,
                 now: None,
@@ -162,9 +164,12 @@ impl App {
         });
 
         let router = build_router(ServerOptions {
-            verifier,
+            authenticator: authenticator.clone(),
             hello: Some(hello),
-            relay: Some(relay),
+            relay: Some(RelayOptions {
+                module: relay,
+                tokens: authenticator,
+            }),
             notify: Some(notify),
             room: Some(room),
             wscommon: Some(wscommon),

@@ -20,13 +20,15 @@ import (
 	"dim/fast"
 )
 
-// Options are the ready modules and the verifier of the sandbox API. The composition root builds them.
+// Options are the ready modules and the authenticator of the sandbox API. The composition root builds them.
 type Options struct {
-	Verifier api.TokenVerifier
+	// Authenticator answers who sent each API request.
+	Authenticator api.Authenticator
 	// Hello greets callers. Nil leaves the Hello service unmounted.
 	Hello api.HelloService
-	// Relay asks the sibling backend over internal gRPC. Nil leaves Relay unmounted.
-	Relay api.RelayService
+	// Relay asks the sibling backend over internal gRPC. Nil leaves Relay unmounted. It comes as a ready handler:
+	// it alone also needs the original token of the caller.
+	Relay *api.RelayHandler
 	// Notify sends toasts to the caller's sockets. Nil leaves the Notify service unmounted.
 	Notify api.NotifyService
 	// Rooms issues topic tickets and publishes into the demo room. Nil leaves Room unmounted.
@@ -47,7 +49,7 @@ const readyTimeout = 2 * time.Second
 
 // New returns the sandbox API handler mounted under /api.
 func New(opts Options) http.Handler {
-	interceptors := connect.WithInterceptors(api.NewAuthInterceptor(opts.Verifier))
+	interceptors := connect.WithInterceptors(api.NewAuthInterceptor(opts.Authenticator))
 
 	mux := http.NewServeMux()
 	if opts.Hello != nil {
@@ -55,7 +57,7 @@ func New(opts Options) http.Handler {
 		mux.Handle(path, handler)
 	}
 	if opts.Relay != nil {
-		path, handler := relayv1connect.NewRelayHandler(api.NewRelayHandler(opts.Relay), interceptors)
+		path, handler := relayv1connect.NewRelayHandler(opts.Relay, interceptors)
 		mux.Handle(path, handler)
 	}
 	if opts.Notify != nil {

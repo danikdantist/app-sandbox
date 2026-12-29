@@ -3,7 +3,7 @@ package chat
 import (
 	"context"
 
-	"dim/app-sandbox-backend/internal/platform/auth"
+	"dim/auth"
 )
 
 // Store persists rooms, messages and nicknames. The module does not know about SQL.

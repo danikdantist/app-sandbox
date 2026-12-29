@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"dim/app-sandbox-backend/internal/platform/auth"
+	"dim/auth"
 )
 
 // EventName is the event the browser listens to for toasts.

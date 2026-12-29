@@ -10,8 +10,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"dim/app-sandbox-backend/internal/platform/auth"
 	"dim/app-sandbox-backend/internal/platform/session"
+	"dim/auth"
 )
 
 var (

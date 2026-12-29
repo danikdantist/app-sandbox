@@ -1,6 +1,6 @@
 package chat
 
-import "dim/app-sandbox-backend/internal/platform/auth"
+import "dim/auth"
 
 // Profile is the chat-owned view of one user. The SSO name is not part of it. Its fields are private.
 type Profile struct {

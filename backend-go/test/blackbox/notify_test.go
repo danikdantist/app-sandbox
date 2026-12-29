@@ -26,8 +26,8 @@ func notifyClient(handler http.Handler) notifyv1connect.NotifyClient {
 func newAPIWithNotify(t *testing.T, sso *support.SSO, wsCommon *support.FakePush) http.Handler {
 	t.Helper()
 	return server.New(server.Options{
-		Verifier: support.NewVerifier(sso),
-		Notify:   newNotifyModule(t, push.New(ws.NewClient(wsCommon.URL, "app-sandbox"))),
+		Authenticator: support.NewAuthenticator(t, sso),
+		Notify:        newNotifyModule(t, push.New(ws.NewClient(wsCommon.URL, "app-sandbox"))),
 	})
 }
 
@@ -131,8 +131,8 @@ func TestSendToastHidesAWsCommonFailure(t *testing.T) {
 	closed := httptest.NewServer(http.NotFoundHandler())
 	closed.Close()
 	client := notifyClient(server.New(server.Options{
-		Verifier: support.NewVerifier(sso),
-		Notify:   newNotifyModule(t, push.New(ws.NewClient(closed.URL, "app-sandbox"))),
+		Authenticator: support.NewAuthenticator(t, sso),
+		Notify:        newNotifyModule(t, push.New(ws.NewClient(closed.URL, "app-sandbox"))),
 	}))
 
 	_, err := sendToast(client, "Bearer "+sso.Token(t, "k1", signer, "user-1"))

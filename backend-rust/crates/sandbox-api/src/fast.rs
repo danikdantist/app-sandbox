@@ -3,20 +3,22 @@
 use std::sync::Arc;
 
 use connectrpc::{RequestContext, ServiceRequest, ServiceResult};
+use dim_auth::TokenVerifier;
 use dim_fast::connect::dim::fast::v1::FastService;
 use dim_fast::proto::dim::fast::v1::{GetEndpointsRequest, GetEndpointsResponse};
 use dim_fast::{Authenticated, Authenticator, BoxFuture, EndpointsService};
 
-use crate::auth::{AuthGuard, TokenVerifierPort};
+use crate::auth::AuthGuard;
 
 /// Authenticates WebSocket/WebTransport clients from raw bearer JWT bytes sent in `AuthRequest` or `Reauth`.
-/// The connection lives until the token expires.
+/// The connection lives until the token expires. A socket has no request headers, so this takes the token itself and
+/// not an [`Authenticator`](crate::Authenticator) of the API.
 pub struct FastTokenAuthenticator {
-    verifier: Arc<dyn TokenVerifierPort>,
+    verifier: Arc<TokenVerifier>,
 }
 
 impl FastTokenAuthenticator {
-    pub fn new(verifier: Arc<dyn TokenVerifierPort>) -> Self {
+    pub fn new(verifier: Arc<TokenVerifier>) -> Self {
         Self { verifier }
     }
 }

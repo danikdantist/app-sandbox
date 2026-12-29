@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"dim/app-sandbox-backend/internal/platform/auth"
+	"dim/auth"
 )
 
 // MemoryStore is an in-process Store for blackbox tests.

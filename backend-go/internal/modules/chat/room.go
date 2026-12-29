@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"dim/app-sandbox-backend/internal/platform/auth"
+	"dim/auth"
 )
 
 // RoomKind tells an open room from a 1:1 DM.
@@ -26,14 +26,14 @@ func (ms Members) Contains(id auth.UserID) bool {
 	return slices.Contains(ms, id)
 }
 
-// Other returns the member who is not viewer, or "" when there is none.
-func (ms Members) Other(viewer auth.UserID) auth.UserID {
+// Other returns the member who is not viewer. It reports false when there is none.
+func (ms Members) Other(viewer auth.UserID) (auth.UserID, bool) {
 	for _, m := range ms {
 		if m != viewer {
-			return m
+			return m, true
 		}
 	}
-	return ""
+	return auth.UserID{}, false
 }
 
 // Except returns the members other than id, in the same order.
@@ -71,13 +71,13 @@ func NewDM(id RoomID, a, b auth.UserID, createdAt time.Time) (Room, error) {
 		return Room{}, fmt.Errorf("%w: a DM needs two different users", ErrBadInput)
 	}
 	low, high := a, b
-	if low > high {
+	if low.String() > high.String() {
 		low, high = high, low
 	}
 	return Room{
 		id:        id,
 		kind:      KindDM,
-		pairKey:   string(low) + "_" + string(high),
+		pairKey:   low.String() + "_" + high.String(),
 		createdBy: a,
 		createdAt: createdAt,
 		members:   Members{low, high},
@@ -132,8 +132,8 @@ func (r Room) OpenTo(userID auth.UserID) bool {
 	return r.members.Contains(userID)
 }
 
-// OtherMember returns the DM member who is not viewerID, or "" when there is none.
-func (r Room) OtherMember(viewerID auth.UserID) auth.UserID {
+// OtherMember returns the DM member who is not viewerID. It reports false when there is none.
+func (r Room) OtherMember(viewerID auth.UserID) (auth.UserID, bool) {
 	return r.members.Other(viewerID)
 }
 

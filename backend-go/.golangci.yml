@@ -6,12 +6,21 @@ linters:
   enable:
     - depguard
     - errcheck
+    - forbidigo
     - govet
     - ineffassign
     - misspell
     - staticcheck
     - unused
   settings:
+    # A module sees who the user is and nothing of the sign-in: from dim/auth it may use UserID and ParseUserID only.
+    # The pattern matches every other name the package exports.
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^auth\.([^PU]|P[^a]|Parse[^U]|U[^s]).*$
+          pkg: ^dim/auth$
+          msg: modules know only auth.UserID, the sign-in belongs to internal/api
     depguard:
       rules:
         # A module is one domain. It does not reach into another module, the HTTP layer, the server, Connect, the
@@ -53,7 +62,15 @@ linters:
               desc: adapters are used by the HTTP layer, not the other way round
             - pkg: dim/app-sandbox-backend/internal/server
               desc: the server mounts the HTTP layer, adapters do not know it
-        # Platform code (auth, db) is a leaf: it does not know about the domain or the transport.
+        # Tokens are parsed by dim/auth. The tests sign their own.
+        tokens:
+          files:
+            - "$all"
+            - "!**/test/**"
+          deny:
+            - pkg: github.com/golang-jwt
+              desc: access tokens are verified by dim/auth
+        # Platform code (session, db) is a leaf: it does not know about the domain or the transport.
         platform:
           files:
             - "**/internal/platform/**"
@@ -73,6 +90,11 @@ linters:
               desc: the HTTP layer gets its data through modules, not SQL
             - pkg: dim/app-sandbox-backend/internal/server
               desc: the server imports the HTTP layer, not the other way round
+  exclusions:
+    rules:
+      - path-except: internal/modules/
+        linters:
+          - forbidigo
 
 formatters:
   enable:

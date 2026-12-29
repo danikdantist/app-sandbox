@@ -25,10 +25,10 @@ impl Notify for NotifyHandler {
         ctx: RequestContext,
         _request: ServiceRequest<'_, SendToastRequest>,
     ) -> ServiceResult<SendToastResponse> {
-        let call = self.auth.authenticate(&ctx).await?;
+        let caller = self.auth.authenticate(&ctx).await?;
         let delivered = self
             .module
-            .send_toast(&call.user_id)
+            .send_toast(caller.user())
             .await
             .map_err(|err| {
                 errors::unavailable("send toast", err, "notifications are unavailable")

@@ -22,8 +22,8 @@ use module_relay::RelayModule;
 use module_room::RoomModule;
 use module_wscommon::WsCommonModule;
 use sandbox_api::{
-    AuthGuard, ChatHandler, FastEndpointsHandler, HelloHandler, NotifyHandler, RelayHandler,
-    RoomHandler, TokenVerifierPort, WsCommonHandler,
+    AuthGuard, Authenticator, CallerTokenSource, ChatHandler, FastEndpointsHandler, HelloHandler,
+    NotifyHandler, RelayHandler, RoomHandler, WsCommonHandler,
 };
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -34,11 +34,17 @@ pub type ReadyCheck =
 
 const READY_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Ready modules and verifier mounted into the HTTP router.
+/// The relay module and the source of the original access token, which the relay alone needs.
+pub struct RelayOptions {
+    pub module: Arc<RelayModule>,
+    pub tokens: Arc<dyn CallerTokenSource>,
+}
+
+/// Ready modules and authenticator mounted into the HTTP router.
 pub struct ServerOptions {
-    pub verifier: Arc<dyn TokenVerifierPort>,
+    pub authenticator: Arc<dyn Authenticator>,
     pub hello: Option<Arc<HelloModule>>,
-    pub relay: Option<Arc<RelayModule>>,
+    pub relay: Option<RelayOptions>,
     pub notify: Option<Arc<NotifyModule>>,
     pub room: Option<Arc<RoomModule>>,
     pub wscommon: Option<Arc<WsCommonModule>>,
@@ -48,9 +54,9 @@ pub struct ServerOptions {
 }
 
 impl ServerOptions {
-    pub fn with_verifier(verifier: Arc<dyn TokenVerifierPort>) -> Self {
+    pub fn with_authenticator(authenticator: Arc<dyn Authenticator>) -> Self {
         Self {
-            verifier,
+            authenticator,
             hello: None,
             relay: None,
             notify: None,
@@ -66,14 +72,18 @@ impl ServerOptions {
 /// Builds the HTTP router exposing `/healthz`, `/readyz`, `/draw/ws`, and all mounted Connect/gRPC
 /// services both at the root (for Caddy `handle_path /api/rust/*` and direct gRPC peers) and under `/api`.
 pub fn build_router(opts: ServerOptions) -> AxumRouter {
-    let auth = AuthGuard::new(opts.verifier);
+    let auth = AuthGuard::new(opts.authenticator);
     let mut rpc = ConnectRouter::new();
 
     if let Some(hello) = opts.hello {
         rpc = rpc.add_service(Arc::new(HelloHandler::new(auth.clone(), hello)));
     }
     if let Some(relay) = opts.relay {
-        rpc = rpc.add_service(Arc::new(RelayHandler::new(auth.clone(), relay)));
+        rpc = rpc.add_service(Arc::new(RelayHandler::new(
+            auth.clone(),
+            relay.module,
+            relay.tokens,
+        )));
     }
     if let Some(notify) = opts.notify {
         rpc = rpc.add_service(Arc::new(NotifyHandler::new(auth.clone(), notify)));
