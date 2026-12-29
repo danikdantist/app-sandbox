@@ -61,13 +61,15 @@ func (s *PostgresStore) ListDMs(ctx context.Context, userID auth.UserID) ([]Room
 	defer rows.Close()
 
 	out := make([]Room, 0)
+	var damaged damagedRows
+	defer damaged.log(ctx)
 	for rows.Next() {
 		var rawMembers []string
 		room, err := scanRoom(rows, &rawMembers)
 		if err == nil {
 			room, err = withStoredMembers(room, rawMembers)
 		}
-		if skipDamaged(ctx, err) {
+		if damaged.skip(err) {
 			continue
 		}
 		if err != nil {
@@ -107,14 +109,29 @@ func (e damagedRowError) Error() string {
 	return fmt.Sprintf("damaged row %s in %s: %v", e.rowID, e.table, e.cause)
 }
 
-// skipDamaged reports whether err is about a damaged row, and logs it.
-func skipDamaged(ctx context.Context, err error) bool {
+// damagedRows collects the damaged rows that one call leaves out, for one warning about all of them.
+type damagedRows struct {
+	count int
+	some  []string // the first few, described without the stored values
+}
+
+// skip reports whether err is about a damaged row, and remembers the row.
+func (d *damagedRows) skip(err error) bool {
 	var damaged damagedRowError
 	if !errors.As(err, &damaged) {
 		return false
 	}
-	slog.WarnContext(ctx, "damaged row left out", "table", damaged.table, "row", damaged.rowID, "cause", damaged.cause)
+	d.count++
+	if len(d.some) < 5 {
+		d.some = append(d.some, damaged.Error())
+	}
 	return true
+}
+
+func (d *damagedRows) log(ctx context.Context) {
+	if d.count > 0 {
+		slog.WarnContext(ctx, "damaged rows left out", "count", d.count, "some", d.some)
+	}
 }
 
 // parseStoredUser reads a user id from the database. Only the exact form that String wrote is valid: " alice " is
@@ -199,20 +216,26 @@ func (s *PostgresStore) InsertMessage(ctx context.Context, msg Message) error {
 	return err
 }
 
+// damagedBlock is how many rows are read at a time once damaged messages have left a page short. A small page would
+// otherwise take one query for each of them.
+const damagedBlock = 100
+
 func (s *PostgresStore) ListMessages(ctx context.Context, roomID RoomID, before Cursor, limit int) ([]Message, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	// Damaged messages do not count towards the page: a short or empty page would look like the end of the history.
 	newestFirst := make([]Message, 0, limit)
-	for {
-		stored, err := s.messagesBefore(ctx, roomID, before, limit)
+	var damaged damagedRows
+	defer damaged.log(ctx)
+	for block := limit; ; block = max(limit, damagedBlock) {
+		stored, err := s.messagesBefore(ctx, roomID, before, block)
 		if err != nil {
 			return nil, err
 		}
 		for _, row := range stored {
 			message, err := row.message()
-			if skipDamaged(ctx, err) {
+			if damaged.skip(err) {
 				continue
 			}
 			if err != nil {
@@ -223,7 +246,7 @@ func (s *PostgresStore) ListMessages(ctx context.Context, roomID RoomID, before 
 				break
 			}
 		}
-		if len(newestFirst) == limit || len(stored) < limit {
+		if len(newestFirst) == limit || len(stored) < block {
 			slices.Reverse(newestFirst)
 			return newestFirst, nil
 		}
@@ -302,9 +325,11 @@ func scanRoom(row scannable, extra ...any) (Room, error) {
 
 func scanRooms(ctx context.Context, rows pgx.Rows) ([]Room, error) {
 	out := make([]Room, 0)
+	var damaged damagedRows
+	defer damaged.log(ctx)
 	for rows.Next() {
 		r, err := scanRoom(rows)
-		if skipDamaged(ctx, err) {
+		if damaged.skip(err) {
 			continue
 		}
 		if err != nil {

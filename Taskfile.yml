@@ -23,6 +23,7 @@ tasks:
   credentials:check:
     desc: Refuse the Authorization header outside the adapters that accept and send requests
     cmds:
+      - ./scripts/check-credentials.test.sh
       - ./scripts/check-credentials.sh
 
   gen:

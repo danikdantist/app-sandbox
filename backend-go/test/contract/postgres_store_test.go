@@ -7,9 +7,11 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"dim/app-sandbox-backend/internal/modules/chat"
@@ -43,7 +45,7 @@ func TestPostgresStoreLeavesOutARoomWithADamagedCreator(t *testing.T) {
 	if got := titles(rooms); len(got) != 2 || got[0] != "first" || got[1] != "last" {
 		t.Fatalf("rooms = %v, want [first last]", got)
 	}
-	wantWarnings(t, log, damaged)
+	wantOneWarning(t, log, damaged)
 	for _, id := range damaged {
 		if room, err := store.GetRoom(ctx, chat.RoomID(id)); err == nil {
 			t.Fatalf("a damaged room is given out: %+v", room)
@@ -80,7 +82,7 @@ func TestPostgresStoreGivesNobodyADamagedDM(t *testing.T) {
 	if len(dms) != 1 || dms[0].ID() != good.ID() {
 		t.Fatalf("dms = %+v, want only the good one", dms)
 	}
-	wantWarnings(t, log, damaged)
+	wantOneWarning(t, log, damaged)
 	for _, id := range damaged {
 		if dm, err := store.GetRoom(ctx, chat.RoomID(id)); err == nil {
 			t.Errorf("a damaged DM is given out by id: %+v", dm)
@@ -135,8 +137,55 @@ func TestPostgresStorePagesPastDamagedMessages(t *testing.T) {
 	if got := strings.Join(pages, " | "); got != "m9 m10 | m1 m7 | m0" {
 		t.Fatalf("pages = %q, want all good messages", got)
 	}
-	wantWarnings(t, log, damaged)
+	wantOneWarning(t, log, damaged)
 }
+
+func TestPostgresStoreReadsPastManyDamagedMessagesInBlocks(t *testing.T) {
+	ctx := context.Background()
+	cfg, err := pgxpool.ParseConfig(support.FreshDatabase(t))
+	mustNoErr(t, err)
+	var queries queryCounter
+	cfg.ConnConfig.Tracer = &queries
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	mustNoErr(t, err)
+	t.Cleanup(pool.Close)
+	mustNoErr(t, db.Migrate(ctx, pool))
+	store := chat.NewPostgresStore(pool)
+
+	room := newRoom("room", at(0))
+	mustNoErr(t, store.CreateRoom(ctx, room))
+	good := chat.NewMessage(chat.MessageID(uuid.NewString()), room.ID(), alice, "good", at(0))
+	mustNoErr(t, store.InsertMessage(ctx, good))
+	rows, err := pool.Query(ctx, `
+		INSERT INTO chat_messages (id, room_id, author_id, body, created_at)
+		SELECT gen_random_uuid(), $1::uuid, ' alice ', 'damaged', $2::timestamptz + n * interval '1 second'
+		FROM generate_series(1, 250) n RETURNING id::text`, room.ID(), at(0))
+	mustNoErr(t, err)
+	damaged, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	mustNoErr(t, err)
+
+	log := captureLog(t)
+	queries.Store(0)
+	page, err := store.ListMessages(ctx, room.ID(), chat.Cursor{}, 1)
+	mustNoErr(t, err)
+	if len(page) != 1 || page[0].ID() != good.ID() {
+		t.Fatalf("page = %+v, want the good message", page)
+	}
+	if n := queries.Load(); n > 4 {
+		t.Errorf("the page took %d queries, want at most 4", n)
+	}
+	wantOneWarning(t, log, damaged)
+}
+
+// queryCounter counts the queries of a pool.
+type queryCounter struct{ atomic.Int64 }
+
+func (c *queryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	c.Add(1)
+	return ctx
+}
+
+func (*queryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 // insertRow runs an INSERT that returns the id of the new row.
 func insertRow(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) string {
@@ -156,14 +205,25 @@ func captureLog(t *testing.T) *bytes.Buffer {
 	return &out
 }
 
-// wantWarnings checks that the log names every damaged row and shows none of the damaged values.
-func wantWarnings(t *testing.T, log *bytes.Buffer, rowIDs []string) {
+// wantOneWarning checks that the log has one line, which counts the damaged rows, names a few of them and shows none of
+// the damaged values.
+func wantOneWarning(t *testing.T, log *bytes.Buffer, rowIDs []string) {
 	t.Helper()
 	text := log.String()
+	if lines := strings.Count(text, "\n"); lines != 1 {
+		t.Fatalf("the log has %d lines, want 1:\n%s", lines, text)
+	}
+	if want := fmt.Sprintf(`"count":%d,`, len(rowIDs)); !strings.Contains(text, want) {
+		t.Errorf("the warning does not say %s: %s", want, text)
+	}
+	named := 0
 	for _, id := range rowIDs {
-		if !strings.Contains(text, id) {
-			t.Errorf("no warning about the row %s", id)
+		if strings.Contains(text, id) {
+			named++
 		}
+	}
+	if named != min(len(rowIDs), 5) {
+		t.Errorf("the warning names %d damaged rows, want at most 5 of %d", named, len(rowIDs))
 	}
 	for _, bad := range []string{`line\nbreak`, strings.Repeat("x", 257), " alice "} {
 		if strings.Contains(text, bad) {

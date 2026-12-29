@@ -12,6 +12,10 @@ use module_chat::{
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 
+/// How many rows are read at a time once damaged messages have left a page short. A small page would otherwise take one
+/// query for each of them.
+const DAMAGED_BLOCK: usize = 100;
+
 /// Production [`ChatStore`] backed by PostgreSQL (`chat_rooms`, `chat_dm_members`,
 /// `chat_messages`, `chat_nicknames`).
 #[derive(Clone)]
@@ -86,8 +90,9 @@ impl ChatStore for PostgresChatStore {
         .await
         .map_err(store_err)?;
 
+        let mut damaged = DamagedRows::default();
         rows.iter()
-            .filter_map(|row| unless_damaged(decode_room(row, Members::default())).transpose())
+            .filter_map(|row| damaged.skip(decode_room(row, Members::default())).transpose())
             .collect()
     }
 
@@ -123,11 +128,12 @@ impl ChatStore for PostgresChatStore {
         .await
         .map_err(store_err)?;
 
+        let mut damaged = DamagedRows::default();
         rows.iter()
             .filter_map(|row| {
                 let room = parse_members(row.get("id"), row.get::<Vec<String>, _>("members"))
                     .and_then(|members| decode_room(row, members));
-                unless_damaged(room).transpose()
+                damaged.skip(room).transpose()
             })
             .collect()
     }
@@ -227,16 +233,19 @@ impl ChatStore for PostgresChatStore {
         // Damaged messages do not count towards the page: a short or empty page would look like the end of the history.
         let mut newest_first = Vec::with_capacity(limit);
         let mut before = before.clone();
+        let mut block = limit;
+        let mut damaged = DamagedRows::default();
         loop {
-            let rows = self.messages_before(room_id, &before, limit).await?;
+            let rows = self.messages_before(room_id, &before, block).await?;
             for row in &rows {
                 if newest_first.len() < limit {
-                    newest_first.extend(unless_damaged(decode_message(row))?);
+                    newest_first.extend(damaged.skip(decode_message(row))?);
                 }
             }
             match rows.last() {
-                Some(oldest) if rows.len() == limit && newest_first.len() < limit => {
+                Some(oldest) if rows.len() == block && newest_first.len() < limit => {
                     before = Cursor::parse(oldest.get("id"))?;
+                    block = limit.max(DAMAGED_BLOCK);
                 }
                 _ => break,
             }
@@ -362,15 +371,36 @@ impl From<DamagedRow> for ChatError {
     }
 }
 
-/// Turns a damaged row into `None` and logs it. Other failures stay failures.
-fn unless_damaged<T>(decoded: Result<T, ChatError>) -> Result<Option<T>, ChatError> {
-    match decoded {
-        Ok(value) => Ok(Some(value)),
-        Err(ChatError::Store(error)) if error.is::<DamagedRow>() => {
-            tracing::warn!(%error, "damaged row left out");
-            Ok(None)
+/// The damaged rows that one call leaves out. One warning about all of them is logged when the call ends.
+#[derive(Default)]
+struct DamagedRows {
+    count: usize,
+    /// The first few, described without the stored values.
+    some: Vec<String>,
+}
+
+impl DamagedRows {
+    /// Turns a damaged row into `None` and remembers it. Other failures stay failures.
+    fn skip<T>(&mut self, decoded: Result<T, ChatError>) -> Result<Option<T>, ChatError> {
+        match decoded {
+            Ok(value) => Ok(Some(value)),
+            Err(ChatError::Store(error)) if error.is::<DamagedRow>() => {
+                self.count += 1;
+                if self.some.len() < 5 {
+                    self.some.push(error.to_string());
+                }
+                Ok(None)
+            }
+            Err(error) => Err(error),
         }
-        Err(error) => Err(error),
+    }
+}
+
+impl Drop for DamagedRows {
+    fn drop(&mut self) {
+        if self.count > 0 {
+            tracing::warn!(count = self.count, some = ?self.some, "damaged rows left out");
+        }
     }
 }
 
