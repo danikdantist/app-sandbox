@@ -12,7 +12,10 @@ dependencies = [
  "module-chat",
  "platform-db",
  "sqlx",
+ "thiserror",
  "tokio",
+ "tracing",
+ "tracing-subscriber",
  "url",
  "uuid",
 ]
@@ -49,6 +52,7 @@ dependencies = [
  "connectrpc",
  "http",
  "module-relay",
+ "platform-delegation",
  "sandbox-proto",
 ]
 
@@ -1568,6 +1572,7 @@ name = "module-relay"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "platform-delegation",
  "thiserror",
 ]
 
@@ -1864,6 +1869,10 @@ dependencies = [
  "thiserror",
  "tokio",
 ]
+
+[[package]]
+name = "platform-delegation"
+version = "0.1.0"
 
 [[package]]
 name = "platform-session"
@@ -2337,6 +2346,7 @@ dependencies = [
  "module-relay",
  "module-room",
  "module-wscommon",
+ "platform-delegation",
  "sandbox-proto",
  "tracing",
 ]
@@ -2372,6 +2382,7 @@ dependencies = [
  "module-wscommon",
  "p256",
  "platform-db",
+ "platform-delegation",
  "reqwest",
  "sandbox-api",
  "sandbox-proto",

@@ -5,6 +5,7 @@ import (
 
 	"dim/app-sandbox-backend/internal/modules/chat"
 	"dim/app-sandbox-backend/internal/modules/relay"
+	"dim/app-sandbox-backend/internal/platform/delegation"
 	"dim/auth"
 )
 
@@ -19,7 +20,7 @@ type HelloService interface {
 
 // RelayService asks the sibling backend for its greeting.
 type RelayService interface {
-	AskPeer(ctx context.Context, bearerToken string) (relay.Answer, error)
+	AskPeer(ctx context.Context, caller delegation.Caller) (relay.Answer, error)
 }
 
 // NotifyService sends toasts to the caller's tabs.

@@ -5,14 +5,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"dim/app-sandbox-backend/internal/platform/delegation"
 )
 
 // ErrPeerUnavailable means the sibling backend is not configured or could not be reached.
 var ErrPeerUnavailable = errors.New("peer backend is unavailable")
 
-// PeerGreeter calls the sibling backend's Hello service.
+// PeerGreeter calls the sibling backend's Hello service on behalf of the caller.
 type PeerGreeter interface {
-	GreetPeer(ctx context.Context, bearerToken string) (string, error)
+	GreetPeer(ctx context.Context, caller delegation.Caller) (string, error)
 }
 
 // Answer carries the wrapped greeting and the raw greeting returned by the peer.
@@ -55,8 +57,8 @@ func New(deps Deps) (*Module, error) {
 }
 
 // AskPeer asks the sibling backend to greet the caller and returns the combined greeting.
-func (m *Module) AskPeer(ctx context.Context, bearerToken string) (Answer, error) {
-	peerMsg, err := m.greeter.GreetPeer(ctx, bearerToken)
+func (m *Module) AskPeer(ctx context.Context, caller delegation.Caller) (Answer, error) {
+	peerMsg, err := m.greeter.GreetPeer(ctx, caller)
 	if err != nil {
 		return Answer{}, fmt.Errorf("%w: %w", ErrPeerUnavailable, err)
 	}

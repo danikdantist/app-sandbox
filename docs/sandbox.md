@@ -151,6 +151,7 @@ internal/
     draw               общая доска: доменные события и фасад Join, Commit, Draft, Leave
   platform/
     db                 пул Postgres, миграции под advisory lock
+    delegation         непрозрачный Caller: запрос к соседу от имени пользователя
     session            ID сессии SSO (ParseID)
   topics               общий префикс топиков (sandbox)
 test/
@@ -159,7 +160,9 @@ test/
   contract             один набор сценариев для store (Memory и Postgres)
 ```
 
-Кто прислал запрос, решает `Authenticator` (`internal/api/auth.go`): он получает заголовки и возвращает `Principal`. Перехватчик и обработчики знают только этот интерфейс, модули — только `UserID`. Реализация одна, `BearerAuthenticator` поверх общей библиотеки [`dim/auth`](../../dim-platform/libs/dim-auth-go), её выбирает корень сборки. API закрыт для других приложений: токен должен иметь аудиторию `api://app-sandbox` и `client_id` `app-sandbox`. Исходный токен нужен только пересылке соседнему бэкенду, она берёт его через отдельный интерфейс `CallerTokenSource`. Быстрый транспорт получает токен в своём `AuthRequest`, без заголовков, поэтому `FastAuthenticator` проверяет сам токен. В Rust то же самое сделано трейтами в `crates/sandbox-api`.
+Кто прислал запрос, решает `Authenticator` (`internal/api/auth.go`): он получает заголовки и возвращает `UserID`. Перехватчик и обработчики знают только этот интерфейс, модули — только `UserID`. Реализация одна, `BearerAuthenticator` поверх общей библиотеки [`dim/auth`](../../dim-platform/libs/dim-auth-go), её выбирает корень сборки. API закрыт для других приложений: токен должен иметь аудиторию `api://app-sandbox` и `client_id` `app-sandbox`. Быстрый транспорт получает токен в своём `AuthRequest`, без заголовков, поэтому `FastAuthenticator` проверяет сам токен. В Rust то же самое сделано трейтами в `crates/sandbox-api`.
+
+Запрос к соседнему бэкенду уходит от имени того же пользователя, но сам токен знают только два адаптера: `BearerAuthenticator`, который принял запрос, и `peer`, который отправляет следующий. Между ними идёт непрозрачный `delegation.Caller` (в Rust крейт `platform-delegation`). Первый адаптер его запечатывает, второй открывает общим `Link`, который корень сборки даёт только им. Обработчик и модуль `relay` передают `Caller` дальше, но прочитать его не могут, и в лог содержимое не попадает. Заголовок `Authorization` вне этих двух адаптеров запрещает `scripts/check-credentials.sh`, проверка входит в `task lint`.
 
 Клиент трубы — общий модуль `dim/ws` (`dim-platform/libs/dim-ws`), не `internal/platform/push`. Модули не импортируют `dim/ws`, `dim/fast` и protobuf: их порты принимают доменные типы, а `internal/adapters` переводит их в сообщения.
 
@@ -224,7 +227,7 @@ frontend/src/
 | Общие тестовые помощники | `test/support/*.go` | fake SSO, токены, fake push, `HandlerClient` | blackbox-тесты |
 | Границы в линтере | `backend-go/.golangci.yml` | правила depguard по слоям | любой Go-проект с модулями |
 | Адаптеры | `internal/adapters/push`, `chatwire`, `fast` | перевод доменных типов в протобуф и обратно; `fast` разбирает команды клиента и кодирует события модуля, golden-тест фиксирует байты на проводе | когда модуль отвечает доменными типами |
-| Значения на входе | `internal/modules/chat/values.go` (`ParseRoomID`, `ParseMessageID`, `ParseCursor`), `dim/auth` (`ParseUserID`, им же проверяются id, прочитанные из базы), `internal/platform/session` (`ParseID`) | строка становится типом один раз, при входе: включая курсор `before_id` и список `user_ids` в `EchoMany`; битое значение даёт `InvalidArgument`, а не ошибку базы | везде |
+| Значения на входе | `internal/modules/chat/values.go` (`ParseRoomID`, `ParseMessageID`, `ParseCursor`), `dim/auth` (`ParseUserID`, им же проверяются id, прочитанные из базы: строка с негодным id не попадает в список, в лог идёт предупреждение с id строки, к повреждённому ЛС доступа нет), `internal/platform/session` (`ParseID`) | строка становится типом один раз, при входе: включая курсор `before_id` и список `user_ids` в `EchoMany`; битое значение даёт `InvalidArgument`, а не ошибку базы | везде |
 
 ### Коды ошибок
 
@@ -278,7 +281,7 @@ frontend/src/
 | Платформа | `crates/platform-{session,topics,db}` | `SessionId::parse`, канонические топики `sandbox`, пул `sqlx` + миграции под `pg_advisory_lock(7258311001)` + `ping` с таймаутом 2 с |
 | Модули | `crates/module-{hello,relay,notify,room,wscommon,chat,draw}` | чистый домен, value objects, порты (трейты), in-memory store (`MemoryChatStore`); без зависимостей от `connectrpc`, `dim-ws`, `dim-fast`, `sqlx` и `sandbox-proto` |
 | Адаптеры | `crates/adapter-{push,peer,chatwire,chat-pg,fast}` | перевод доменных типов в protobuf / `dim-ws` / `dim-fast` / `sqlx` / gRPC h2c к соседнему бэкенду |
-| API-слой | `crates/sandbox-api` | тонкие Connect-обработчики, `auth.rs` (трейт `Authenticator` и `AuthGuard`), `bearer.rs` (`BearerAuthenticator`), `relay.rs` (исходный токен через `CallerTokenSource`), `errors.rs` (табличный маппинг доменных ошибок в `ConnectError`), `fast.rs` (`FastTokenAuthenticator`, `FastEndpointsHandler`) |
+| API-слой | `crates/sandbox-api` | тонкие Connect-обработчики, `auth.rs` (трейт `Authenticator` и `AuthGuard`), `bearer.rs` (`BearerAuthenticator`), `relay.rs` (непрозрачный `Caller` через `CallerSource`), `errors.rs` (табличный маппинг доменных ошибок в `ConnectError`), `fast.rs` (`FastTokenAuthenticator`, `FastEndpointsHandler`) |
 | Корень сборки | `crates/sandbox-app` | `Config::load` / `Config::from_lookup`, `App::build` / `App::run` (единый HTTP/1.1 + HTTP/2 h2c сервер через `hyper-util` `auto::Builder` + WebTransport UDP), `/healthz`, `/readyz`, `main.rs` (~60 строк) |
 | Сборка образа | `app-sandbox/backend-rust/Dockerfile` | `cargo-chef` + прогон `cargo test --workspace` + статический `x86_64-unknown-linux-musl` + `FROM scratch` (`USER 65532:65532`) |
 
@@ -319,7 +322,7 @@ Blackbox и контрактные тесты (оба бэкенда — Go и R
 | Модуль | Сценарий |
 |---|---|
 | hello | Connect-вызов с токеном возвращает строку с именем бэкенда (`Go` / `Rust`); без токена — `unauthenticated` |
-| relay | `AskPeer` дергает соседний `Hello.Greet` по gRPC h2c с пробросом Bearer-токена и возвращает составной ответ; при недоступном peer — `unavailable` |
+| relay | `AskPeer` дергает соседний `Hello.Greet` по gRPC h2c от имени вызвавшего пользователя и возвращает составной ответ; при недоступном peer — `unavailable` |
 | notify | Connect `SendToast` → подставной Push получает `SendToUser` с Toast |
 | room | билет на demo-топик; publish уходит в Push |
 | chat | CreateRoom → Send → Publish; OpenDm → чужой user без билета; ListMessages возвращает историю; без ника отправка отказана; ник меняет только владелец; публикация с ошибкой не дублирует строку; GetProfiles: порядок и пустой ник для тех, у кого его нет, лимит 100 id, без токена отказ |

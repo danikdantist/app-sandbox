@@ -28,7 +28,7 @@ impl Notify for NotifyHandler {
         let caller = self.auth.authenticate(&ctx).await?;
         let delivered = self
             .module
-            .send_toast(caller.user())
+            .send_toast(&caller)
             .await
             .map_err(|err| {
                 errors::unavailable("send toast", err, "notifications are unavailable")

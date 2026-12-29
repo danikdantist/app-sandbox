@@ -56,7 +56,7 @@ impl Chat for ChatHandler {
             .map_err(|err| map_chat_error("list rooms", err))?;
         let out = rooms
             .iter()
-            .map(|r| adapter_chatwire::conversation(r, caller.user()))
+            .map(|r| adapter_chatwire::conversation(r, &caller))
             .collect();
         Ok(Response::new(ListRoomsResponse {
             rooms: out,
@@ -72,11 +72,11 @@ impl Chat for ChatHandler {
         let caller = self.auth.authenticate(&ctx).await?;
         let room = self
             .module
-            .create_room(caller.user(), request.title)
+            .create_room(&caller, request.title)
             .await
             .map_err(|err| map_chat_error("create room", err))?;
         Ok(Response::new(CreateRoomResponse {
-            room: MessageField::some(adapter_chatwire::conversation(&room, caller.user())),
+            room: MessageField::some(adapter_chatwire::conversation(&room, &caller)),
             ..Default::default()
         }))
     }
@@ -89,12 +89,12 @@ impl Chat for ChatHandler {
         let caller = self.auth.authenticate(&ctx).await?;
         let dms = self
             .module
-            .list_dms(caller.user())
+            .list_dms(&caller)
             .await
             .map_err(|err| map_chat_error("list dms", err))?;
         let out = dms
             .iter()
-            .map(|r| adapter_chatwire::conversation(r, caller.user()))
+            .map(|r| adapter_chatwire::conversation(r, &caller))
             .collect();
         Ok(Response::new(ListDmsResponse {
             dms: out,
@@ -110,11 +110,11 @@ impl Chat for ChatHandler {
         let caller = self.auth.authenticate(&ctx).await?;
         let dm = self
             .module
-            .open_dm(caller.user(), request.other_user_id)
+            .open_dm(&caller, request.other_user_id)
             .await
             .map_err(|err| map_chat_error("open dm", err))?;
         Ok(Response::new(OpenDmResponse {
-            dm: MessageField::some(adapter_chatwire::conversation(&dm, caller.user())),
+            dm: MessageField::some(adapter_chatwire::conversation(&dm, &caller)),
             ..Default::default()
         }))
     }
@@ -127,7 +127,7 @@ impl Chat for ChatHandler {
         let caller = self.auth.authenticate(&ctx).await?;
         let issued = self
             .module
-            .authorize_topic(caller.user(), request.topic, request.session_id)
+            .authorize_topic(&caller, request.topic, request.session_id)
             .await
             .map_err(|err| map_chat_error("authorize chat topic", err))?;
         Ok(Response::new(AuthorizeTopicResponse {
@@ -146,7 +146,7 @@ impl Chat for ChatHandler {
         let msgs = self
             .module
             .list_messages(
-                caller.user(),
+                &caller,
                 request.room_id,
                 request.before_id,
                 request.limit,
@@ -168,7 +168,7 @@ impl Chat for ChatHandler {
         let caller = self.auth.authenticate(&ctx).await?;
         let (msg, delivered) = self
             .module
-            .send_message(caller.user(), request.room_id, request.body)
+            .send_message(&caller, request.room_id, request.body)
             .await
             .map_err(|err| map_chat_error("send message", err))?;
         Ok(Response::new(SendMessageResponse {
@@ -186,7 +186,7 @@ impl Chat for ChatHandler {
         let caller = self.auth.authenticate(&ctx).await?;
         let profile = self
             .module
-            .get_profile(caller.user())
+            .get_profile(&caller)
             .await
             .map_err(|err| map_chat_error("get chat profile", err))?;
         Ok(Response::new(GetProfileResponse {
@@ -203,7 +203,7 @@ impl Chat for ChatHandler {
         let caller = self.auth.authenticate(&ctx).await?;
         let profile = self
             .module
-            .set_nickname(caller.user(), request.nickname)
+            .set_nickname(&caller, request.nickname)
             .await
             .map_err(|err| map_chat_error("set chat nickname", err))?;
         Ok(Response::new(SetNicknameResponse {

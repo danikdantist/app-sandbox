@@ -1,85 +1,197 @@
 package contract_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
-	"net/url"
-	"os"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
-	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"dim/app-sandbox-backend/internal/modules/chat"
 	"dim/app-sandbox-backend/internal/platform/db"
+	"dim/app-sandbox-backend/test/support"
 )
-
-// adminURLEnv names the Postgres the tests create their own databases in. Without it the Postgres
-// scenarios are skipped, so the rest of the suite runs anywhere.
-const adminURLEnv = "SANDBOX_TEST_DATABASE_URL"
 
 func TestPostgresStoreHonoursTheChatStoreContract(t *testing.T) {
 	runChatStoreSuite(t, newPostgresStore)
 }
 
-// A user id is checked when it is read back, like any other value from outside.
-func TestPostgresStoreRefusesAStoredUserThatIsNotAValidID(t *testing.T) {
-	pool := freshPool(t)
+// badUserIDs are stored values that are not user ids. The last one names alice only after trimming, and alice must
+// not get what belongs to it.
+var badUserIDs = []string{"", " ", "line\nbreak", strings.Repeat("x", 257), " alice "}
+
+func TestPostgresStoreLeavesOutARoomWithADamagedCreator(t *testing.T) {
+	store, pool := newPostgresStoreWithPool(t)
 	ctx := context.Background()
-	mustNoErr(t, db.Migrate(ctx, pool))
-	_, err := pool.Exec(ctx, `
-		INSERT INTO chat_rooms (id, kind, title, created_by, created_at)
-		VALUES (gen_random_uuid(), 'room', 'broken', ' ', now())`)
+	log := captureLog(t)
+	mustNoErr(t, store.CreateRoom(ctx, newRoom("first", at(1))))
+	var damaged []string
+	for _, bad := range badUserIDs {
+		damaged = append(damaged, insertRow(t, pool, `
+			INSERT INTO chat_rooms (id, kind, title, created_by, created_at)
+			VALUES (gen_random_uuid(), 'room', 'damaged', $1, $2) RETURNING id::text`, bad, at(2)))
+	}
+	mustNoErr(t, store.CreateRoom(ctx, newRoom("last", at(3))))
+
+	rooms, err := store.ListRooms(ctx)
 	mustNoErr(t, err)
-	if rooms, err := chat.NewPostgresStore(pool).ListRooms(ctx); err == nil {
-		t.Fatalf("rooms = %+v, want an error", rooms)
+	if got := titles(rooms); len(got) != 2 || got[0] != "first" || got[1] != "last" {
+		t.Fatalf("rooms = %v, want [first last]", got)
+	}
+	wantWarnings(t, log, damaged)
+	for _, id := range damaged {
+		if room, err := store.GetRoom(ctx, chat.RoomID(id)); err == nil {
+			t.Fatalf("a damaged room is given out: %+v", room)
+		}
+	}
+}
+
+func TestPostgresStoreGivesNobodyADamagedDM(t *testing.T) {
+	store, pool := newPostgresStoreWithPool(t)
+	ctx := context.Background()
+	log := captureLog(t)
+	good := newDM(t, alice, bob, at(1))
+	mustNoErr(t, store.CreateDM(ctx, good))
+
+	insertDM := func(pairKey, createdBy string, members ...string) string {
+		id := insertRow(t, pool, `
+			INSERT INTO chat_rooms (id, kind, pair_key, created_by, created_at)
+			VALUES (gen_random_uuid(), 'dm', $1, $2, $3) RETURNING id::text`, pairKey, createdBy, at(2))
+		for _, member := range members {
+			_, err := pool.Exec(ctx, `INSERT INTO chat_dm_members (room_id, user_id) VALUES ($1::uuid, $2)`, id, member)
+			mustNoErr(t, err)
+		}
+		return id
+	}
+	var damaged []string
+	for i, bad := range badUserIDs {
+		damaged = append(damaged,
+			insertDM(fmt.Sprintf("member-%d", i), "alice", "alice", bad),
+			insertDM(fmt.Sprintf("creator-%d", i), bad, "alice", "carol"))
+	}
+
+	dms, err := store.ListDMs(ctx, alice)
+	mustNoErr(t, err)
+	if len(dms) != 1 || dms[0].ID() != good.ID() {
+		t.Fatalf("dms = %+v, want only the good one", dms)
+	}
+	wantWarnings(t, log, damaged)
+	for _, id := range damaged {
+		if dm, err := store.GetRoom(ctx, chat.RoomID(id)); err == nil {
+			t.Errorf("a damaged DM is given out by id: %+v", dm)
+		}
+	}
+	for i := range badUserIDs {
+		for _, pairKey := range []string{fmt.Sprintf("member-%d", i), fmt.Sprintf("creator-%d", i)} {
+			if dm, err := store.FindDMByPair(ctx, pairKey); err == nil {
+				t.Errorf("a damaged DM is given out by its pair: %+v", dm)
+			}
+		}
+	}
+}
+
+// Damaged messages do not count towards the page, so a reader who pages by the oldest message sees all the others.
+func TestPostgresStorePagesPastDamagedMessages(t *testing.T) {
+	store, pool := newPostgresStoreWithPool(t)
+	ctx := context.Background()
+	log := captureLog(t)
+	room := newRoom("room", at(0))
+	mustNoErr(t, store.CreateRoom(ctx, room))
+	var damaged []string
+	// Oldest first: a good message, more damaged ones than a page holds, and so on.
+	for i, good := range []bool{true, true, false, false, false, false, false, true, false, true, true} {
+		if good {
+			mustNoErr(t, store.InsertMessage(ctx, chat.NewMessage(chat.MessageID(uuid.NewString()), room.ID(), alice,
+				chat.Body(fmt.Sprintf("m%d", i)), at(i))))
+			continue
+		}
+		damaged = append(damaged, insertRow(t, pool, `
+			INSERT INTO chat_messages (id, room_id, author_id, body, created_at)
+			VALUES (gen_random_uuid(), $1::uuid, $2, 'damaged', $3) RETURNING id::text`,
+			room.ID(), badUserIDs[i%len(badUserIDs)], at(i)))
+	}
+
+	var pages []string
+	before := chat.Cursor{}
+	for range 10 {
+		page, err := store.ListMessages(ctx, room.ID(), before, 2)
+		mustNoErr(t, err)
+		if len(page) == 0 {
+			break
+		}
+		var bodies []string
+		for _, message := range page {
+			bodies = append(bodies, string(message.Body()))
+		}
+		pages = append(pages, strings.Join(bodies, " "))
+		before, err = chat.ParseCursor(string(page[0].ID()))
+		mustNoErr(t, err)
+	}
+	if got := strings.Join(pages, " | "); got != "m9 m10 | m1 m7 | m0" {
+		t.Fatalf("pages = %q, want all good messages", got)
+	}
+	wantWarnings(t, log, damaged)
+}
+
+// insertRow runs an INSERT that returns the id of the new row.
+func insertRow(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) string {
+	t.Helper()
+	var id string
+	mustNoErr(t, pool.QueryRow(context.Background(), sql, args...).Scan(&id))
+	return id
+}
+
+// captureLog collects what the default logger writes during the test.
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var out bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&out, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return &out
+}
+
+// wantWarnings checks that the log names every damaged row and shows none of the damaged values.
+func wantWarnings(t *testing.T, log *bytes.Buffer, rowIDs []string) {
+	t.Helper()
+	text := log.String()
+	for _, id := range rowIDs {
+		if !strings.Contains(text, id) {
+			t.Errorf("no warning about the row %s", id)
+		}
+	}
+	for _, bad := range []string{`line\nbreak`, strings.Repeat("x", 257), " alice "} {
+		if strings.Contains(text, bad) {
+			t.Errorf("the log shows the damaged value %q", bad)
+		}
 	}
 }
 
 // newPostgresStore returns a store on a fresh database with the migrations applied.
 func newPostgresStore(t *testing.T) chat.Store {
 	t.Helper()
-	pool := freshPool(t)
-	mustNoErr(t, db.Migrate(context.Background(), pool))
-	return chat.NewPostgresStore(pool)
+	store, _ := newPostgresStoreWithPool(t)
+	return store
 }
 
-// freshPool creates an empty database, without migrations, and returns a pool on it. The database is dropped
-// when the test ends.
+// newPostgresStoreWithPool also returns the pool, for rows that the store itself would never write.
+func newPostgresStoreWithPool(t *testing.T) (chat.Store, *pgxpool.Pool) {
+	t.Helper()
+	pool := freshPool(t)
+	mustNoErr(t, db.Migrate(context.Background(), pool))
+	return chat.NewPostgresStore(pool), pool
+}
+
+// freshPool returns a pool on an empty database, without migrations, that is dropped when the test ends.
 func freshPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	adminURL := os.Getenv(adminURLEnv)
-	if adminURL == "" {
-		t.Skipf("%s is not set", adminURLEnv)
-	}
-	ctx := context.Background()
-
-	name := fmt.Sprintf("sandbox_test_%d", time.Now().UnixNano())
-	admin, err := pgxpool.New(ctx, adminURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		admin.Close()
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if _, err := admin.Exec(ctx, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)"); err != nil {
-			t.Logf("test database %s was not dropped: %v", name, err)
-		}
-		admin.Close()
-	})
-
-	u, err := url.Parse(adminURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.Path = "/" + name
-	pool, err := pgxpool.New(ctx, u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	pool, err := pgxpool.New(context.Background(), support.FreshDatabase(t))
+	mustNoErr(t, err)
 	t.Cleanup(pool.Close)
 	return pool
 }

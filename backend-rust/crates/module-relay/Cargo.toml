@@ -6,4 +6,5 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+platform-delegation.workspace = true
 thiserror.workspace = true

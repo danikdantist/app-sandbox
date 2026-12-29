@@ -21,7 +21,7 @@ func NewRoomHandler(module RoomService) *RoomHandler {
 
 // AuthorizeTopic returns a ticket for the caller's browser session.
 func (h *RoomHandler) AuthorizeTopic(ctx context.Context, req *connect.Request[roomv1.AuthorizeTopicRequest]) (*connect.Response[roomv1.AuthorizeTopicResponse], error) {
-	if _, err := principalFrom(ctx); err != nil {
+	if _, err := callerFrom(ctx); err != nil {
 		return nil, err
 	}
 	raw, exp, err := h.module.AuthorizeTopic(req.Msg.GetTopic(), req.Msg.GetSessionId())
@@ -33,7 +33,7 @@ func (h *RoomHandler) AuthorizeTopic(ctx context.Context, req *connect.Request[r
 
 // PublishDemo pushes a message into the private demo room.
 func (h *RoomHandler) PublishDemo(ctx context.Context, _ *connect.Request[roomv1.PublishDemoRequest]) (*connect.Response[roomv1.PublishDemoResponse], error) {
-	if _, err := principalFrom(ctx); err != nil {
+	if _, err := callerFrom(ctx); err != nil {
 		return nil, err
 	}
 	delivered, err := h.module.PublishDemo(ctx)
@@ -45,7 +45,7 @@ func (h *RoomHandler) PublishDemo(ctx context.Context, _ *connect.Request[roomv1
 
 // PublishLobby pushes a message into the public demo lobby.
 func (h *RoomHandler) PublishLobby(ctx context.Context, _ *connect.Request[roomv1.PublishDemoRequest]) (*connect.Response[roomv1.PublishDemoResponse], error) {
-	if _, err := principalFrom(ctx); err != nil {
+	if _, err := callerFrom(ctx); err != nil {
 		return nil, err
 	}
 	delivered, err := h.module.PublishLobby(ctx)

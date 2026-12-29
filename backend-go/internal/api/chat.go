@@ -22,7 +22,7 @@ func NewChatHandler(module ChatService) *ChatHandler {
 
 // ListRooms returns every open room.
 func (h *ChatHandler) ListRooms(ctx context.Context, _ *connect.Request[chatv1.ListRoomsRequest]) (*connect.Response[chatv1.ListRoomsResponse], error) {
-	userID, err := principalFrom(ctx)
+	userID, err := callerFrom(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -39,7 +39,7 @@ func (h *ChatHandler) ListRooms(ctx context.Context, _ *connect.Request[chatv1.L
 
 // CreateRoom creates an open room.
 func (h *ChatHandler) CreateRoom(ctx context.Context, req *connect.Request[chatv1.CreateRoomRequest]) (*connect.Response[chatv1.CreateRoomResponse], error) {
-	userID, err := principalFrom(ctx)
+	userID, err := callerFrom(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +52,7 @@ func (h *ChatHandler) CreateRoom(ctx context.Context, req *connect.Request[chatv
 
 // ListDms returns the DMs of the caller.
 func (h *ChatHandler) ListDms(ctx context.Context, _ *connect.Request[chatv1.ListDmsRequest]) (*connect.Response[chatv1.ListDmsResponse], error) {
-	userID, err := principalFrom(ctx)
+	userID, err := callerFrom(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +69,7 @@ func (h *ChatHandler) ListDms(ctx context.Context, _ *connect.Request[chatv1.Lis
 
 // OpenDm finds or creates the DM between the caller and another user.
 func (h *ChatHandler) OpenDm(ctx context.Context, req *connect.Request[chatv1.OpenDmRequest]) (*connect.Response[chatv1.OpenDmResponse], error) {
-	userID, err := principalFrom(ctx)
+	userID, err := callerFrom(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +82,7 @@ func (h *ChatHandler) OpenDm(ctx context.Context, req *connect.Request[chatv1.Op
 
 // AuthorizeTopic issues a ticket for a conversation topic the caller may join.
 func (h *ChatHandler) AuthorizeTopic(ctx context.Context, req *connect.Request[chatv1.AuthorizeTopicRequest]) (*connect.Response[chatv1.AuthorizeTopicResponse], error) {
-	userID, err := principalFrom(ctx)
+	userID, err := callerFrom(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +95,7 @@ func (h *ChatHandler) AuthorizeTopic(ctx context.Context, req *connect.Request[c
 
 // ListMessages returns a page of history of a room the caller may read.
 func (h *ChatHandler) ListMessages(ctx context.Context, req *connect.Request[chatv1.ListMessagesRequest]) (*connect.Response[chatv1.ListMessagesResponse], error) {
-	userID, err := principalFrom(ctx)
+	userID, err := callerFrom(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +112,7 @@ func (h *ChatHandler) ListMessages(ctx context.Context, req *connect.Request[cha
 
 // SendMessage stores a line under the caller's nickname and publishes it.
 func (h *ChatHandler) SendMessage(ctx context.Context, req *connect.Request[chatv1.SendMessageRequest]) (*connect.Response[chatv1.SendMessageResponse], error) {
-	userID, err := principalFrom(ctx)
+	userID, err := callerFrom(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +128,7 @@ func (h *ChatHandler) SendMessage(ctx context.Context, req *connect.Request[chat
 
 // GetProfile returns the caller's chat profile.
 func (h *ChatHandler) GetProfile(ctx context.Context, _ *connect.Request[chatv1.GetProfileRequest]) (*connect.Response[chatv1.GetProfileResponse], error) {
-	userID, err := principalFrom(ctx)
+	userID, err := callerFrom(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +141,7 @@ func (h *ChatHandler) GetProfile(ctx context.Context, _ *connect.Request[chatv1.
 
 // GetProfiles returns the nicknames of the listed users. Users without a nickname come back with an empty one.
 func (h *ChatHandler) GetProfiles(ctx context.Context, req *connect.Request[chatv1.GetProfilesRequest]) (*connect.Response[chatv1.GetProfilesResponse], error) {
-	if _, err := principalFrom(ctx); err != nil {
+	if _, err := callerFrom(ctx); err != nil {
 		return nil, err
 	}
 	profiles, err := h.module.Profiles(ctx, req.Msg.GetUserIds())
@@ -157,7 +157,7 @@ func (h *ChatHandler) GetProfiles(ctx context.Context, req *connect.Request[chat
 
 // SetNickname sets the caller's chat nickname.
 func (h *ChatHandler) SetNickname(ctx context.Context, req *connect.Request[chatv1.SetNicknameRequest]) (*connect.Response[chatv1.SetNicknameResponse], error) {
-	userID, err := principalFrom(ctx)
+	userID, err := callerFrom(ctx)
 	if err != nil {
 		return nil, err
 	}

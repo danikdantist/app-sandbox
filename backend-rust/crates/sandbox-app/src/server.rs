@@ -22,7 +22,7 @@ use module_relay::RelayModule;
 use module_room::RoomModule;
 use module_wscommon::WsCommonModule;
 use sandbox_api::{
-    AuthGuard, Authenticator, CallerTokenSource, ChatHandler, FastEndpointsHandler, HelloHandler,
+    AuthGuard, Authenticator, CallerSource, ChatHandler, FastEndpointsHandler, HelloHandler,
     NotifyHandler, RelayHandler, RoomHandler, WsCommonHandler,
 };
 use tokio::net::TcpListener;
@@ -34,10 +34,10 @@ pub type ReadyCheck =
 
 const READY_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// The relay module and the source of the original access token, which the relay alone needs.
+/// The relay module and the source of callers it can act for, which the relay alone needs.
 pub struct RelayOptions {
     pub module: Arc<RelayModule>,
-    pub tokens: Arc<dyn CallerTokenSource>,
+    pub callers: Arc<dyn CallerSource>,
 }
 
 /// Ready modules and authenticator mounted into the HTTP router.
@@ -82,7 +82,7 @@ pub fn build_router(opts: ServerOptions) -> AxumRouter {
         rpc = rpc.add_service(Arc::new(RelayHandler::new(
             auth.clone(),
             relay.module,
-            relay.tokens,
+            relay.callers,
         )));
     }
     if let Some(notify) = opts.notify {

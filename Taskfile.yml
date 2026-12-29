@@ -20,6 +20,11 @@ tasks:
     cmds:
       - ./scripts/check-migrations.sh
 
+  credentials:check:
+    desc: Refuse the Authorization header outside the adapters that accept and send requests
+    cmds:
+      - ./scripts/check-credentials.sh
+
   gen:
     desc: Generate Go, Rust, and TypeScript code from app-sandbox/proto
     dir: proto
@@ -38,9 +43,10 @@ tasks:
       - task: frontend-build
 
   lint:
-    desc: Lint Go backend (module boundaries) and Rust backend (clippy -D warnings)
+    desc: Check migrations and credential access, lint the Go backend (module boundaries) and the Rust backend (clippy -D warnings)
     cmds:
       - task: migrations:check
+      - task: credentials:check
       - task: backend-lint
       - task: backend-rust-lint
 

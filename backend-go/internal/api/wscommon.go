@@ -21,7 +21,7 @@ func NewWsCommonHandler(module WsCommonService) *WsCommonHandler {
 
 // Echo pushes an echo to the caller.
 func (h *WsCommonHandler) Echo(ctx context.Context, _ *connect.Request[wscommonv1.EchoRequest]) (*connect.Response[wscommonv1.EchoResponse], error) {
-	userID, err := principalFrom(ctx)
+	userID, err := callerFrom(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -34,7 +34,7 @@ func (h *WsCommonHandler) Echo(ctx context.Context, _ *connect.Request[wscommonv
 
 // EchoMany broadcasts an echo to the listed users on the lab page.
 func (h *WsCommonHandler) EchoMany(ctx context.Context, req *connect.Request[wscommonv1.EchoManyRequest]) (*connect.Response[wscommonv1.EchoManyResponse], error) {
-	if _, err := principalFrom(ctx); err != nil {
+	if _, err := callerFrom(ctx); err != nil {
 		return nil, err
 	}
 	delivered, err := h.module.EchoMany(ctx, req.Msg.GetUserIds())
@@ -46,7 +46,7 @@ func (h *WsCommonHandler) EchoMany(ctx context.Context, req *connect.Request[wsc
 
 // AuthorizeLab returns a ticket for presence:sandbox:wscommon:lab.
 func (h *WsCommonHandler) AuthorizeLab(ctx context.Context, req *connect.Request[wscommonv1.AuthorizeLabRequest]) (*connect.Response[wscommonv1.AuthorizeLabResponse], error) {
-	if _, err := principalFrom(ctx); err != nil {
+	if _, err := callerFrom(ctx); err != nil {
 		return nil, err
 	}
 	ticketBytes, exp, err := h.module.AuthorizeLab(req.Msg.GetSessionId())

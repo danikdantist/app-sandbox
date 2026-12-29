@@ -33,6 +33,7 @@ module-notify.workspace = true
 module-relay.workspace = true
 module-room.workspace = true
 module-wscommon.workspace = true
+platform-delegation.workspace = true
 platform-db.workspace = true
 sandbox-api.workspace = true
 sqlx.workspace = true

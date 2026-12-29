@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -30,7 +32,7 @@ func (s *PostgresStore) ListRooms(ctx context.Context) ([]Room, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	return scanRooms(rows)
+	return scanRooms(ctx, rows)
 }
 
 func (s *PostgresStore) CreateRoom(ctx context.Context, room Room) error {
@@ -62,14 +64,16 @@ func (s *PostgresStore) ListDMs(ctx context.Context, userID auth.UserID) ([]Room
 	for rows.Next() {
 		var rawMembers []string
 		room, err := scanRoom(rows, &rawMembers)
+		if err == nil {
+			room, err = withStoredMembers(room, rawMembers)
+		}
+		if skipDamaged(ctx, err) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
-		members, err := parseMembers(rawMembers)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, room.withMembers(members))
+		out = append(out, room)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -77,16 +81,50 @@ func (s *PostgresStore) ListDMs(ctx context.Context, userID auth.UserID) ([]Room
 	return out, nil
 }
 
-func parseMembers(raw []string) (Members, error) {
-	out := make(Members, 0, len(raw))
+// withStoredMembers returns the room with its members as the database keeps them. One damaged member makes the whole
+// DM damaged: without knowing both sides nobody may read it.
+func withStoredMembers(room Room, raw []string) (Room, error) {
+	members := make(Members, 0, len(raw))
 	for _, stored := range raw {
-		id, err := auth.ParseUserID(stored)
+		id, err := parseStoredUser(stored)
 		if err != nil {
-			return nil, fmt.Errorf("stored DM member: %w", err)
+			return Room{}, damagedRowError{table: "chat_dm_members", rowID: string(room.ID()), cause: err}
 		}
-		out = append(out, id)
+		members = append(members, id)
 	}
-	return out, nil
+	return room.withMembers(members), nil
+}
+
+// damagedRowError is a stored row whose user id is not valid. A list leaves the row out, so it does not take the
+// other rows with it. A read of that one row fails.
+type damagedRowError struct {
+	table string
+	rowID string
+	cause error // names the problem, never the stored value
+}
+
+func (e damagedRowError) Error() string {
+	return fmt.Sprintf("damaged row %s in %s: %v", e.rowID, e.table, e.cause)
+}
+
+// skipDamaged reports whether err is about a damaged row, and logs it.
+func skipDamaged(ctx context.Context, err error) bool {
+	var damaged damagedRowError
+	if !errors.As(err, &damaged) {
+		return false
+	}
+	slog.WarnContext(ctx, "damaged row left out", "table", damaged.table, "row", damaged.rowID, "cause", damaged.cause)
+	return true
+}
+
+// parseStoredUser reads a user id from the database. Only the exact form that String wrote is valid: " alice " is
+// not alice, and must not give alice access.
+func parseStoredUser(stored string) (auth.UserID, error) {
+	id, err := auth.ParseUserID(stored)
+	if err == nil && id.String() != stored {
+		return auth.UserID{}, errors.New("user id has surrounding spaces")
+	}
+	return id, err
 }
 
 func (s *PostgresStore) FindDMByPair(ctx context.Context, pairKey string) (Room, error) {
@@ -142,11 +180,15 @@ func (s *PostgresStore) GetRoom(ctx context.Context, id RoomID) (Room, error) {
 
 // withDMMembers loads the members of a DM room.
 func (s *PostgresStore) withDMMembers(ctx context.Context, r Room) (Room, error) {
-	members, err := s.dmMembers(ctx, r.ID())
+	rows, err := s.pool.Query(ctx, `SELECT user_id FROM chat_dm_members WHERE room_id = $1::uuid ORDER BY user_id`, r.ID())
 	if err != nil {
 		return Room{}, err
 	}
-	return r.withMembers(members), nil
+	raw, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return Room{}, err
+	}
+	return withStoredMembers(r, raw)
 }
 
 func (s *PostgresStore) InsertMessage(ctx context.Context, msg Message) error {
@@ -161,6 +203,53 @@ func (s *PostgresStore) ListMessages(ctx context.Context, roomID RoomID, before 
 	if limit <= 0 {
 		limit = 50
 	}
+	// Damaged messages do not count towards the page: a short or empty page would look like the end of the history.
+	newestFirst := make([]Message, 0, limit)
+	for {
+		stored, err := s.messagesBefore(ctx, roomID, before, limit)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range stored {
+			message, err := row.message()
+			if skipDamaged(ctx, err) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			newestFirst = append(newestFirst, message)
+			if len(newestFirst) == limit {
+				break
+			}
+		}
+		if len(newestFirst) == limit || len(stored) < limit {
+			slices.Reverse(newestFirst)
+			return newestFirst, nil
+		}
+		if before, err = ParseCursor(stored[len(stored)-1].id); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// storedMessage is a message row whose author is not checked yet.
+type storedMessage struct {
+	id, room, author string
+	body             Body
+	createdAt        time.Time
+}
+
+func (m storedMessage) message() (Message, error) {
+	author, err := parseStoredUser(m.author)
+	if err != nil {
+		return Message{}, damagedRowError{table: "chat_messages", rowID: m.id, cause: err}
+	}
+	return NewMessage(MessageID(m.id), RoomID(m.room), author, m.body, m.createdAt), nil
+}
+
+// messagesBefore reads up to limit message rows, newest first, that are older than the cursor.
+func (s *PostgresStore) messagesBefore(ctx context.Context, roomID RoomID, before Cursor, limit int) ([]storedMessage, error) {
 	var rows pgx.Rows
 	var err error
 	beforeID, hasCursor := before.Before()
@@ -184,42 +273,11 @@ func (s *PostgresStore) ListMessages(ctx context.Context, roomID RoomID, before 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := make([]Message, 0)
-	for rows.Next() {
-		var (
-			id, room, rawAuthor string
-			body                Body
-			createdAt           time.Time
-		)
-		if err := rows.Scan(&id, &room, &rawAuthor, &body, &createdAt); err != nil {
-			return nil, err
-		}
-		author, err := auth.ParseUserID(rawAuthor)
-		if err != nil {
-			return nil, fmt.Errorf("stored message author: %w", err)
-		}
-		out = append(out, NewMessage(MessageID(id), RoomID(room), author, body, createdAt))
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
-	}
-	return out, nil
-}
-
-func (s *PostgresStore) dmMembers(ctx context.Context, roomID RoomID) (Members, error) {
-	rows, err := s.pool.Query(ctx, `SELECT user_id FROM chat_dm_members WHERE room_id = $1::uuid ORDER BY user_id`, roomID)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, err
-	}
-	return parseMembers(raw)
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (storedMessage, error) {
+		var m storedMessage
+		err := row.Scan(&m.id, &m.room, &m.author, &m.body, &m.createdAt)
+		return m, err
+	})
 }
 
 type scannable interface {
@@ -235,17 +293,20 @@ func scanRoom(row scannable, extra ...any) (Room, error) {
 	if err := row.Scan(append([]any{&id, &kind, &title, &pairKey, &rawCreatedBy, &createdAt}, extra...)...); err != nil {
 		return Room{}, err
 	}
-	createdBy, err := auth.ParseUserID(rawCreatedBy)
+	createdBy, err := parseStoredUser(rawCreatedBy)
 	if err != nil {
-		return Room{}, fmt.Errorf("stored room creator: %w", err)
+		return Room{}, damagedRowError{table: "chat_rooms", rowID: id, cause: err}
 	}
 	return RestoreRoom(RoomID(id), RoomKind(kind), Title(title), pairKey, createdBy, createdAt), nil
 }
 
-func scanRooms(rows pgx.Rows) ([]Room, error) {
+func scanRooms(ctx context.Context, rows pgx.Rows) ([]Room, error) {
 	out := make([]Room, 0)
 	for rows.Next() {
 		r, err := scanRoom(rows)
+		if skipDamaged(ctx, err) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -278,7 +339,7 @@ func (s *PostgresStore) Nicknames(ctx context.Context, userIDs []auth.UserID) (m
 		if err := rows.Scan(&rawUser, &nickname); err != nil {
 			return nil, err
 		}
-		userID, err := auth.ParseUserID(rawUser)
+		userID, err := parseStoredUser(rawUser)
 		if err != nil {
 			return nil, fmt.Errorf("stored nickname owner: %w", err)
 		}

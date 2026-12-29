@@ -10,9 +10,12 @@ chrono.workspace = true
 dim-auth.workspace = true
 module-chat.workspace = true
 sqlx.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 platform-db.workspace = true
 tokio.workspace = true
+tracing-subscriber.workspace = true
 url = "2"
 uuid.workspace = true

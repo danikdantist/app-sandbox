@@ -5,13 +5,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use adapter_peer::PeerClient;
 use adapter_push::{Pusher, TicketSigner};
+use connectrpc::client::CallOptions;
 use connectrpc::ErrorCode;
+use dim_auth::{AuthError, UserId};
 use dim_ws::{unpack, TopicTicketIssuer};
 use module_hello::HelloModule;
 use module_notify::NotifyModule;
 use module_relay::RelayModule;
 use module_room::{RoomModule, DEMO_TOPIC, PRESENCE_TOPIC, PUBLIC_LOBBY};
 use module_wscommon::{WsCommonModule, LAB_TOPIC};
+use platform_delegation::Link;
 use sandbox_app::{ReadyCheck, RelayOptions, ServerOptions};
 use sandbox_proto::connect::sandbox::hello::v1::HelloClient;
 use sandbox_proto::connect::sandbox::notify::v1::NotifyClient;
@@ -179,12 +182,13 @@ async fn relay_calls_peer_over_h2c_grpc_and_forwards_token() {
     })
     .await;
 
-    let peer_client = Arc::new(PeerClient::new(&peer_srv.base_url).unwrap());
+    let peers = Link::new();
+    let peer_client = Arc::new(PeerClient::new(&peer_srv.base_url, peers.clone()).unwrap());
     let relay = Arc::new(RelayModule::new("Rust", "Go", peer_client).unwrap());
     let srv = TestServer::start(ServerOptions {
         authenticator: sso.authenticator(),
         hello: None,
-        relay: Some(RelayOptions { module: relay, tokens: sso.authenticator() }),
+        relay: Some(RelayOptions { module: relay, callers: sso.linked_authenticator(peers) }),
         notify: None,
         room: None,
         wscommon: None,
@@ -209,12 +213,12 @@ async fn relay_calls_peer_over_h2c_grpc_and_forwards_token() {
     );
 
     // Disabled peer returns Unavailable.
-    let no_peer = Arc::new(PeerClient::new("").unwrap());
+    let no_peer = Arc::new(PeerClient::new("", Link::new()).unwrap());
     let relay_no_peer = Arc::new(RelayModule::new("Rust", "Go", no_peer).unwrap());
     let srv_no_peer = TestServer::start(ServerOptions {
         authenticator: sso.authenticator(),
         hello: None,
-        relay: Some(RelayOptions { module: relay_no_peer, tokens: sso.authenticator() }),
+        relay: Some(RelayOptions { module: relay_no_peer, callers: sso.authenticator() }),
         notify: None,
         room: None,
         wscommon: None,
@@ -454,6 +458,36 @@ async fn notify_room_and_wscommon_endpoints() {
         }
         other => panic!("unexpected call[4]: {other:?}"),
     }
+}
+
+/// Signs a request in with the name of the user in a header, without keys or tokens.
+struct UserHeader;
+
+#[async_trait::async_trait]
+impl sandbox_api::Authenticator for UserHeader {
+    async fn authenticate(&self, headers: &http::HeaderMap) -> Result<UserId, AuthError> {
+        let name = headers.get("x-test-user").and_then(|name| name.to_str().ok());
+        UserId::parse(name.unwrap_or_default()).map_err(|_| AuthError::Malformed)
+    }
+}
+
+/// The handlers know only the `Authenticator`, so any way to sign in works.
+#[tokio::test]
+async fn handlers_work_with_any_authenticator() {
+    let push = FakePush::new();
+    let mut opts = ServerOptions::with_authenticator(Arc::new(UserHeader));
+    opts.notify = Some(Arc::new(NotifyModule::new(Arc::new(Pusher::new(push.clone())), None)));
+    let srv = TestServer::start(opts).await;
+    let client = NotifyClient::new(srv.http_client(), srv.client_config());
+
+    let as_alice = CallOptions::default().with_header("x-test-user", "alice");
+    client.send_toast_with_options(SendToastRequest::default(), as_alice).await.expect("signed in");
+    let calls = push.calls();
+    assert!(matches!(&calls[..], [PushCall::ToUser { user_id, .. }] if user_id == "alice"), "{calls:?}");
+
+    let err = client.send_toast(SendToastRequest::default()).await.expect_err("nobody signed in");
+    assert_eq!(err.code, ErrorCode::Unauthenticated);
+    assert_eq!(err.message.as_deref(), Some("authentication failed"));
 }
 
 #[tokio::test]

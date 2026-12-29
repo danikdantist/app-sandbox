@@ -40,7 +40,7 @@ impl WsCommon for WsCommonHandler {
         let caller = self.auth.authenticate(&ctx).await?;
         let delivered = self
             .module
-            .echo(caller.user())
+            .echo(&caller)
             .await
             .map_err(|err| map_wscommon_error("wscommon echo", err))?;
         Ok(Response::new(EchoResponse {

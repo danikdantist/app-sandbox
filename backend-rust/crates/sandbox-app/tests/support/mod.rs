@@ -18,6 +18,7 @@ use http::header::{HeaderValue, AUTHORIZATION};
 use http::Uri;
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{Signature, SigningKey};
+use platform_delegation::Link;
 use sandbox_api::BearerAuthenticator;
 use sandbox_app::{build_router, serve_h2c, ServerOptions};
 use serde_json::json;
@@ -61,6 +62,7 @@ impl FakeSso {
         *self.fail.lock().unwrap() = unavailable;
     }
 
+    /// The same policy as in the composition root. The one the root really uses is covered by `app_blackbox.rs`.
     pub fn verifier(self: &Arc<Self>) -> Arc<TokenVerifier> {
         let source: Arc<dyn JwksSource> = Arc::clone(self) as Arc<dyn JwksSource>;
         let cache = Arc::new(JwksCache::new(source, Duration::ZERO));
@@ -70,8 +72,13 @@ impl FakeSso {
         )
     }
 
+    /// The relay tests link the authenticator to a peer with [`FakeSso::linked_authenticator`].
     pub fn authenticator(self: &Arc<Self>) -> Arc<BearerAuthenticator> {
-        Arc::new(BearerAuthenticator::new(self.verifier()))
+        self.linked_authenticator(Link::new())
+    }
+
+    pub fn linked_authenticator(self: &Arc<Self>, peers: Link) -> Arc<BearerAuthenticator> {
+        Arc::new(BearerAuthenticator::new(self.verifier(), peers))
     }
 
     pub fn token(&self, kid: &str, key: &SigningKey, sub: &str) -> String {

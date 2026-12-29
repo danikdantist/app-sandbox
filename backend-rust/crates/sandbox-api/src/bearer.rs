@@ -3,35 +3,40 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use dim_auth::{AuthError, Principal, TokenVerifier};
+use dim_auth::{AuthError, TokenVerifier, UserId};
 use http::header::AUTHORIZATION;
 use http::HeaderMap;
+use platform_delegation::{Caller, Link};
 
 use crate::auth::Authenticator;
-use crate::relay::CallerTokenSource;
+use crate::relay::CallerSource;
 
 /// The [`Authenticator`] for requests with `Authorization: Bearer <access token>`.
+///
+/// It seals the tokens it passes on with `peers`.
 pub struct BearerAuthenticator {
     verifier: Arc<TokenVerifier>,
+    peers: Link,
 }
 
 impl BearerAuthenticator {
-    pub fn new(verifier: Arc<TokenVerifier>) -> Self {
-        Self { verifier }
+    pub fn new(verifier: Arc<TokenVerifier>, peers: Link) -> Self {
+        Self { verifier, peers }
     }
 }
 
 #[async_trait]
 impl Authenticator for BearerAuthenticator {
-    async fn authenticate(&self, headers: &HeaderMap) -> Result<Principal, AuthError> {
+    async fn authenticate(&self, headers: &HeaderMap) -> Result<UserId, AuthError> {
         let token = bearer_token(headers).ok_or(AuthError::Malformed)?;
-        self.verifier.verify(token).await
+        let principal = self.verifier.verify(token).await?;
+        Ok(principal.user().clone())
     }
 }
 
-impl CallerTokenSource for BearerAuthenticator {
-    fn caller_token<'a>(&self, headers: &'a HeaderMap) -> Option<&'a str> {
-        bearer_token(headers)
+impl CallerSource for BearerAuthenticator {
+    fn caller(&self, headers: &HeaderMap) -> Option<Caller> {
+        Some(self.peers.seal(bearer_token(headers)?))
     }
 }
 

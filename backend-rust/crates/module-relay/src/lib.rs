@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use platform_delegation::Caller;
 
 #[derive(Debug, thiserror::Error)]
 pub enum RelayConfigError {
@@ -18,10 +19,10 @@ pub enum RelayError {
     PeerUnavailable(#[source] Option<Box<dyn std::error::Error + Send + Sync>>),
 }
 
-/// Port to ask the sibling backend for its greeting, forwarding the caller's bearer token.
+/// Port to ask the sibling backend for its greeting on behalf of the caller.
 #[async_trait]
 pub trait PeerGreeter: Send + Sync + 'static {
-    async fn greet_peer(&self, bearer_token: &str) -> Result<String, RelayError>;
+    async fn greet_peer(&self, caller: &Caller) -> Result<String, RelayError>;
 }
 
 /// Combined greeting produced by [`RelayModule::ask_peer`].
@@ -59,8 +60,8 @@ impl RelayModule {
     }
 
     /// Calls the sibling backend and wraps its greeting in a combined response.
-    pub async fn ask_peer(&self, bearer_token: &str) -> Result<Answer, RelayError> {
-        let peer_message = self.greeter.greet_peer(bearer_token).await?;
+    pub async fn ask_peer(&self, caller: &Caller) -> Result<Answer, RelayError> {
+        let peer_message = self.greeter.greet_peer(caller).await?;
         let message = format!(
             "Привет, я {}, который попросил {}: {}",
             self.self_name, self.peer_name, peer_message

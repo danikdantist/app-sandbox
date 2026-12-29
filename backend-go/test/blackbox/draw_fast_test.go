@@ -45,7 +45,7 @@ func startDraw(t *testing.T, serverTimeout time.Duration) (*httptest.Server, fun
 	}
 	t.Cleanup(func() { _ = fastServer.Close() })
 
-	srv := httptest.NewUnstartedServer(server.New(server.Options{Authenticator: api.NewBearerAuthenticator(verifier), Fast: fastServer}))
+	srv := httptest.NewUnstartedServer(server.New(server.Options{Authenticator: support.NewAuthenticator(t, sso), Fast: fastServer}))
 	if serverTimeout > 0 {
 		srv.Config.ReadTimeout = serverTimeout
 		srv.Config.WriteTimeout = serverTimeout
@@ -77,9 +77,9 @@ type board struct {
 	conn *websocket.Conn
 }
 
-func dialBoard(t *testing.T, srv *httptest.Server) *board {
+func dialBoard(t *testing.T, baseURL string) *board {
 	t.Helper()
-	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/draw/ws"
+	url := "ws" + strings.TrimPrefix(baseURL, "http") + "/api/draw/ws"
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	c, _, err := websocket.Dial(ctx, url, nil)
@@ -154,7 +154,7 @@ func (b *board) event() *fastv1.Envelope {
 
 func joined(t *testing.T, srv *httptest.Server, token string) (*board, *drawv1.SnapshotEvt) {
 	t.Helper()
-	b := dialBoard(t, srv)
+	b := dialBoard(t, srv.URL)
 	if res := b.auth(token); res.Status != fastv1.AuthStatus_AUTH_STATUS_OK {
 		t.Fatalf("auth status %v: %s", res.Status, res.Message)
 	}
@@ -190,7 +190,7 @@ func TestGetEndpointsNeedsATokenAndReturnsTheAddresses(t *testing.T) {
 
 func TestBoardRefusesABadToken(t *testing.T) {
 	srv, _, _ := startDraw(t, 0)
-	b := dialBoard(t, srv)
+	b := dialBoard(t, srv.URL)
 	if res := b.auth("not-a-token"); res.Status != fastv1.AuthStatus_AUTH_STATUS_UNAUTHENTICATED {
 		t.Fatalf("status %v", res.Status)
 	}
@@ -242,7 +242,7 @@ func TestTwoPlayersDrawOverWebSocket(t *testing.T) {
 
 func TestBoardRejectsWhatIsNotAllowedAndKeepsTheConnection(t *testing.T) {
 	srv, token, _ := startDraw(t, 0)
-	b := dialBoard(t, srv)
+	b := dialBoard(t, srv.URL)
 	if res := b.auth(token("alice")); res.Status != fastv1.AuthStatus_AUTH_STATUS_OK {
 		t.Fatal("auth failed")
 	}
@@ -279,7 +279,7 @@ func TestBoardRejectsWhatIsNotAllowedAndKeepsTheConnection(t *testing.T) {
 // http.Server has short ReadTimeout and WriteTimeout in the sandbox. A socket must outlive them.
 func TestBoardSocketOutlivesTheHTTPServerTimeouts(t *testing.T) {
 	srv, token, _ := startDraw(t, 300*time.Millisecond)
-	b := dialBoard(t, srv)
+	b := dialBoard(t, srv.URL)
 	if res := b.auth(token("alice")); res.Status != fastv1.AuthStatus_AUTH_STATUS_OK {
 		t.Fatal("auth failed")
 	}
@@ -297,13 +297,13 @@ func TestBoardSocketEndsWithItsTokenUnlessRenewed(t *testing.T) {
 	// JWT NumericDate rounds expiry down to whole seconds. Give the initial
 	// handshake at least one second even near a second boundary.
 	const lifetime = 2 * time.Second
-	renewed := dialBoard(t, srv)
+	renewed := dialBoard(t, srv.URL)
 	if res := renewed.auth(token("alice", lifetime)); res.Status != fastv1.AuthStatus_AUTH_STATUS_OK {
 		t.Fatal("auth failed")
 	}
 	renewed.command(0, &fastv1.Reauth{Credentials: []byte(token("alice"))})
 
-	expiring := dialBoard(t, srv)
+	expiring := dialBoard(t, srv.URL)
 	earliestExpiry := time.Now().Add(lifetime).Truncate(time.Second)
 	if res := expiring.auth(token("bob", lifetime)); res.Status != fastv1.AuthStatus_AUTH_STATUS_OK {
 		t.Fatal("auth failed")
@@ -328,7 +328,7 @@ func TestBoardSocketEndsWithItsTokenUnlessRenewed(t *testing.T) {
 
 func TestBoardClosesOnRenewalOfAnotherUser(t *testing.T) {
 	srv, token, _ := startDraw(t, 0)
-	b := dialBoard(t, srv)
+	b := dialBoard(t, srv.URL)
 	if res := b.auth(token("alice")); res.Status != fastv1.AuthStatus_AUTH_STATUS_OK {
 		t.Fatal("auth failed")
 	}

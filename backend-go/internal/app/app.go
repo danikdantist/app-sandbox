@@ -27,6 +27,7 @@ import (
 	"dim/app-sandbox-backend/internal/modules/room"
 	"dim/app-sandbox-backend/internal/modules/wscommon"
 	"dim/app-sandbox-backend/internal/platform/db"
+	"dim/app-sandbox-backend/internal/platform/delegation"
 	"dim/app-sandbox-backend/internal/server"
 	"dim/auth"
 	"dim/fast"
@@ -86,10 +87,12 @@ func (a *App) wire(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Only the two ends of the relay get this link: the sign-in and the peer client.
+	peers := delegation.NewLink()
 	relayModule, err := relay.New(relay.Deps{
 		Self:    "Go",
 		Peer:    "Rust",
-		Greeter: peer.NewClient(a.cfg.PeerURL),
+		Greeter: peer.NewClient(a.cfg.PeerURL, peers),
 	})
 	if err != nil {
 		return err
@@ -116,7 +119,7 @@ func (a *App) wire(ctx context.Context) error {
 		return err
 	}
 
-	authenticator := api.NewBearerAuthenticator(verifier)
+	authenticator := api.NewBearerAuthenticator(verifier, peers)
 
 	// The drawing board runs on the fast transport. A snapshot must fit one reliable message.
 	board := draw.New(draw.NewRoom(draw.SnapshotBudget(a.cfg.Fast.MaxOutboundReliable)))

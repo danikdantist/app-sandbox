@@ -19,6 +19,7 @@ use module_notify::NotifyModule;
 use module_relay::RelayModule;
 use module_room::RoomModule;
 use module_wscommon::WsCommonModule;
+use platform_delegation::Link;
 use sandbox_api::{BearerAuthenticator, FastTokenAuthenticator};
 use sqlx::PgPool;
 use tokio::net::TcpListener;
@@ -82,7 +83,9 @@ impl App {
             TokenVerifier::new(cfg.issuer.clone(), cfg.audience.clone(), jwks_cache)
                 .allow_clients([app_id]),
         );
-        let authenticator = Arc::new(BearerAuthenticator::new(verifier.clone()));
+        // Only the two ends of the relay get this link: the sign-in and the peer client.
+        let peers = Link::new();
+        let authenticator = Arc::new(BearerAuthenticator::new(verifier.clone(), peers.clone()));
 
         let pool = platform_db::open(&cfg.database_url).await?;
 
@@ -100,7 +103,7 @@ impl App {
         let ticket_signer = Arc::new(TicketSigner::new(ticket_issuer));
 
         let peer_client =
-            Arc::new(PeerClient::new(&cfg.peer_url).map_err(AppError::PeerClient)?);
+            Arc::new(PeerClient::new(&cfg.peer_url, peers).map_err(AppError::PeerClient)?);
 
         let hello = Arc::new(
             HelloModule::new("Rust", None).map_err(|e| AppError::Module(e.to_string()))?,
@@ -168,7 +171,7 @@ impl App {
             hello: Some(hello),
             relay: Some(RelayOptions {
                 module: relay,
-                tokens: authenticator,
+                callers: authenticator,
             }),
             notify: Some(notify),
             room: Some(room),

@@ -9,4 +9,5 @@ async-trait.workspace = true
 connectrpc.workspace = true
 http.workspace = true
 module-relay.workspace = true
+platform-delegation.workspace = true
 sandbox-proto.workspace = true

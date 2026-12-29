@@ -38,7 +38,7 @@ task dev     # same stack as dim-infra, after registration and task up
 task gen     # buf generate from proto/
 task test    # gen, lint, Go and Rust tests, frontend tests and build
 task build   # gen, then both binaries and the frontend bundle
-task lint    # migration parity, module boundaries (depguard) and clippy
+task lint    # migration parity, credential access, module boundaries (depguard) and clippy
 task migrations:check   # SQL parity only, no database or compilers required
 ```
 

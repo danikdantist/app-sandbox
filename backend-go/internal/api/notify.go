@@ -20,7 +20,7 @@ func NewNotifyHandler(module NotifyService) *NotifyHandler {
 
 // SendToast pushes a toast to the caller. The user comes from the verified token, never from the request.
 func (h *NotifyHandler) SendToast(ctx context.Context, _ *connect.Request[notifyv1.SendToastRequest]) (*connect.Response[notifyv1.SendToastResponse], error) {
-	userID, err := principalFrom(ctx)
+	userID, err := callerFrom(ctx)
 	if err != nil {
 		return nil, err
 	}

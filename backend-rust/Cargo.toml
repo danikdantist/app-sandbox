@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/sandbox-proto",
+    "crates/platform-delegation",
     "crates/platform-session",
     "crates/platform-topics",
     "crates/platform-db",
@@ -33,6 +34,7 @@ dim-fast = { path = "../../dim-platform/libs/dim-fast-rust" }
 
 # Workspace crates
 sandbox-proto = { path = "crates/sandbox-proto" }
+platform-delegation = { path = "crates/platform-delegation" }
 platform-session = { path = "crates/platform-session" }
 platform-topics = { path = "crates/platform-topics" }
 platform-db = { path = "crates/platform-db" }

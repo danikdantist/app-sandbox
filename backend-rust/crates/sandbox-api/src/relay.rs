@@ -5,34 +5,35 @@ use connectrpc::{
 };
 use http::HeaderMap;
 use module_relay::{RelayError, RelayModule};
+use platform_delegation::Caller;
 use sandbox_proto::connect::sandbox::relay::v1::Relay;
 use sandbox_proto::proto::sandbox::relay::v1::{AskPeerRequest, AskPeerResponse};
 
 use crate::auth::AuthGuard;
 use crate::errors;
 
-/// Finds the original access token in the headers of an authenticated request. Only the relay needs it, to call the
-/// sibling backend on behalf of the user.
-pub trait CallerTokenSource: Send + Sync + 'static {
-    fn caller_token<'a>(&self, headers: &'a HeaderMap) -> Option<&'a str>;
+/// Names the caller of an authenticated request in a form that the peer adapter can act on behalf of. Only the relay
+/// needs it.
+pub trait CallerSource: Send + Sync + 'static {
+    fn caller(&self, headers: &HeaderMap) -> Option<Caller>;
 }
 
 pub struct RelayHandler {
     auth: AuthGuard,
     module: Arc<RelayModule>,
-    tokens: Arc<dyn CallerTokenSource>,
+    callers: Arc<dyn CallerSource>,
 }
 
 impl RelayHandler {
     pub fn new(
         auth: AuthGuard,
         module: Arc<RelayModule>,
-        tokens: Arc<dyn CallerTokenSource>,
+        callers: Arc<dyn CallerSource>,
     ) -> Self {
         Self {
             auth,
             module,
-            tokens,
+            callers,
         }
     }
 }
@@ -44,12 +45,12 @@ impl Relay for RelayHandler {
         _request: ServiceRequest<'_, AskPeerRequest>,
     ) -> ServiceResult<AskPeerResponse> {
         self.auth.authenticate(&ctx).await?;
-        let token = self.tokens.caller_token(ctx.headers()).ok_or_else(|| {
-            ConnectError::new(ErrorCode::Unauthenticated, "no token to forward")
+        let caller = self.callers.caller(ctx.headers()).ok_or_else(|| {
+            ConnectError::new(ErrorCode::Unauthenticated, "no caller to act for")
         })?;
         let answer = self
             .module
-            .ask_peer(token)
+            .ask_peer(&caller)
             .await
             .map_err(|err| match err {
                 RelayError::PeerUnavailable(_) => {

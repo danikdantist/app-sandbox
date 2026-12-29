@@ -18,6 +18,6 @@ pub use chat::ChatHandler;
 pub use fast::{FastEndpointsHandler, FastTokenAuthenticator};
 pub use hello::HelloHandler;
 pub use notify::NotifyHandler;
-pub use relay::{CallerTokenSource, RelayHandler};
+pub use relay::{CallerSource, RelayHandler};
 pub use room::RoomHandler;
 pub use wscommon::WsCommonHandler;

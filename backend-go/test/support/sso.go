@@ -19,6 +19,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"dim/app-sandbox-backend/internal/api"
+	"dim/app-sandbox-backend/internal/platform/delegation"
 	"dim/auth"
 )
 
@@ -145,7 +146,8 @@ func Mint(t *testing.T, spec TokenSpec) string {
 	return signed
 }
 
-// NewVerifier builds the sandbox's token verifier against sso, with the policy of the composition root.
+// NewVerifier builds the sandbox's token verifier against sso, with the same policy as the composition root.
+// The policy the root really uses is covered by TestTheRunningSandboxAcceptsOnlyItsOwnTokens.
 func NewVerifier(t *testing.T, sso *SSO, opts ...auth.Option) *auth.Verifier {
 	t.Helper()
 	verifier, err := auth.NewVerifier(auth.Config{
@@ -160,10 +162,10 @@ func NewVerifier(t *testing.T, sso *SSO, opts ...auth.Option) *auth.Verifier {
 	return verifier
 }
 
-// NewAuthenticator builds the authenticator of the API over NewVerifier.
+// NewAuthenticator builds the authenticator of the API over NewVerifier. The relay tests link it to a peer themselves.
 func NewAuthenticator(t *testing.T, sso *SSO, opts ...auth.Option) *api.BearerAuthenticator {
 	t.Helper()
-	return api.NewBearerAuthenticator(NewVerifier(t, sso, opts...))
+	return api.NewBearerAuthenticator(NewVerifier(t, sso, opts...), delegation.NewLink())
 }
 
 // User returns the id of a test user. It panics on text that is not a valid id.

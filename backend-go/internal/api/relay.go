@@ -9,6 +9,7 @@ import (
 
 	relayv1 "dim/app-sandbox-backend/gen/sandbox/relay/v1"
 	"dim/app-sandbox-backend/internal/modules/relay"
+	"dim/app-sandbox-backend/internal/platform/delegation"
 )
 
 var relayRules = ErrorRules{
@@ -19,30 +20,30 @@ var relayRules = ErrorRules{
 	UnknownText: "peer backend is unavailable",
 }
 
-// CallerTokenSource finds the original access token in the headers of an authenticated request. Only the relay needs
-// it, to call the sibling backend on behalf of the user.
-type CallerTokenSource interface {
-	CallerToken(header http.Header) (string, bool)
+// CallerSource names the caller of an authenticated request in a form that the peer adapter can act on behalf of.
+// Only the relay needs it.
+type CallerSource interface {
+	Caller(header http.Header) (delegation.Caller, bool)
 }
 
 // RelayHandler is the thin Connect adapter over the relay module.
 type RelayHandler struct {
-	module RelayService
-	tokens CallerTokenSource
+	module  RelayService
+	callers CallerSource
 }
 
 // NewRelayHandler returns a Connect handler for sandbox.relay.v1.Relay.
-func NewRelayHandler(module RelayService, tokens CallerTokenSource) *RelayHandler {
-	return &RelayHandler{module: module, tokens: tokens}
+func NewRelayHandler(module RelayService, callers CallerSource) *RelayHandler {
+	return &RelayHandler{module: module, callers: callers}
 }
 
 // AskPeer asks the sibling backend for its greeting via internal gRPC.
 func (h *RelayHandler) AskPeer(ctx context.Context, req *connect.Request[relayv1.AskPeerRequest]) (*connect.Response[relayv1.AskPeerResponse], error) {
-	token, ok := h.tokens.CallerToken(req.Header())
+	caller, ok := h.callers.Caller(req.Header())
 	if !ok {
-		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("no token to forward"))
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("no caller to act for"))
 	}
-	answer, err := h.module.AskPeer(ctx, token)
+	answer, err := h.module.AskPeer(ctx, caller)
 	if err != nil {
 		return nil, connectError(ctx, "relay.AskPeer", err, relayRules)
 	}

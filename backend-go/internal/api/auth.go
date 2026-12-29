@@ -14,19 +14,19 @@ import (
 // Authenticator answers who sent a request. How the request proves it is known only to the implementation, which
 // the composition root chooses.
 type Authenticator interface {
-	Authenticate(ctx context.Context, header http.Header) (auth.Principal, error)
+	Authenticate(ctx context.Context, header http.Header) (auth.UserID, error)
 }
 
-type principalKey struct{}
+type callerKey struct{}
 
-// principalFrom returns the user of the principal put there by NewAuthInterceptor. The interceptor rejects
-// unauthenticated calls first, so the error only guards a handler that is mounted without it.
-func principalFrom(ctx context.Context) (auth.UserID, error) {
-	p, ok := ctx.Value(principalKey{}).(auth.Principal)
+// callerFrom returns the user put there by NewAuthInterceptor. The interceptor rejects unauthenticated calls first,
+// so the error only guards a handler that is mounted without it.
+func callerFrom(ctx context.Context) (auth.UserID, error) {
+	user, ok := ctx.Value(callerKey{}).(auth.UserID)
 	if !ok {
-		return auth.UserID{}, connect.NewError(connect.CodeUnauthenticated, errors.New("no principal"))
+		return auth.UserID{}, connect.NewError(connect.CodeUnauthenticated, errors.New("no caller"))
 	}
-	return p.User(), nil
+	return user, nil
 }
 
 // NewAuthInterceptor lets a unary RPC through only when the authenticator names its caller.
@@ -36,11 +36,11 @@ func NewAuthInterceptor(authenticator Authenticator) connect.UnaryInterceptorFun
 			if req.Spec().IsClient {
 				return next(ctx, req)
 			}
-			principal, err := authenticator.Authenticate(ctx, req.Header())
+			user, err := authenticator.Authenticate(ctx, req.Header())
 			if err != nil {
 				return nil, refusal(ctx, err)
 			}
-			return next(context.WithValue(ctx, principalKey{}, principal), req)
+			return next(context.WithValue(ctx, callerKey{}, user), req)
 		}
 	}
 }

@@ -71,7 +71,7 @@ func startDrawWT(t *testing.T) (fastv1connect.FastServiceClient, func(subject st
 		_ = fastServer.Close()
 	})
 
-	srv := httptest.NewServer(server.New(server.Options{Authenticator: api.NewBearerAuthenticator(verifier), Fast: fastServer}))
+	srv := httptest.NewServer(server.New(server.Options{Authenticator: support.NewAuthenticator(t, sso), Fast: fastServer}))
 	t.Cleanup(srv.Close)
 
 	token := func(subject string) string {

@@ -16,6 +16,7 @@ import (
 	"dim/app-sandbox-backend/internal/api"
 	"dim/app-sandbox-backend/internal/modules/hello"
 	"dim/app-sandbox-backend/internal/modules/relay"
+	"dim/app-sandbox-backend/internal/platform/delegation"
 	"dim/app-sandbox-backend/internal/server"
 	"dim/app-sandbox-backend/test/support"
 )
@@ -23,7 +24,8 @@ import (
 func TestRelayCallsPeerOverGRPCAndForwardsToken(t *testing.T) {
 	sso := support.NewSSO(t)
 	signer := sso.Publish(t, "k1")
-	authenticator := support.NewAuthenticator(t, sso)
+	peers := delegation.NewLink()
+	authenticator := api.NewBearerAuthenticator(support.NewVerifier(t, sso), peers)
 	fixed := func() time.Time { return time.Date(2026, 11, 26, 12, 34, 56, 0, time.UTC) }
 
 	// Simulated Rust peer serving Hello.Greet over h2c gRPC with the same authenticator.
@@ -45,7 +47,7 @@ func TestRelayCallsPeerOverGRPCAndForwardsToken(t *testing.T) {
 	relayMod, err := relay.New(relay.Deps{
 		Self:    "Go",
 		Peer:    "Rust",
-		Greeter: peer.NewClient(peerSrv.URL),
+		Greeter: peer.NewClient(peerSrv.URL, peers),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +76,7 @@ func TestRelayReturnsUnavailableWhenPeerMissing(t *testing.T) {
 	relayMod, err := relay.New(relay.Deps{
 		Self:    "Go",
 		Peer:    "Rust",
-		Greeter: peer.NewClient(""),
+		Greeter: peer.NewClient("", delegation.NewLink()),
 	})
 	if err != nil {
 		t.Fatal(err)

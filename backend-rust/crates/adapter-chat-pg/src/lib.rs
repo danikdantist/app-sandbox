@@ -4,11 +4,12 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use dim_auth::UserId;
+use dim_auth::{IdError, UserId};
 use module_chat::{
     Body, ChatError, ChatStore, Cursor, Members, Message, MessageId, Nickname, Room, RoomId,
     RoomKind, Title,
 };
+use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 
 /// Production [`ChatStore`] backed by PostgreSQL (`chat_rooms`, `chat_dm_members`,
@@ -32,12 +33,42 @@ impl PostgresChatStore {
         .await
         .map_err(store_err)?;
 
-        let mut members = Vec::with_capacity(rows.len());
-        for row in rows {
-            let raw: String = row.get("user_id");
-            members.push(parse_stored_user(&raw)?);
-        }
-        Ok(Members::new(members))
+        parse_members(room_id.as_str(), rows.iter().map(|row| row.get("user_id")))
+    }
+
+    /// Reads up to `limit` message rows, newest first, that are older than the cursor.
+    async fn messages_before(
+        &self,
+        room_id: &RoomId,
+        before: &Cursor,
+        limit: usize,
+    ) -> Result<Vec<PgRow>, ChatError> {
+        let limit = limit as i64;
+        let query = if let Some(before_id) = before.before() {
+            sqlx::query(
+                "SELECT m.id::text, m.room_id::text, m.author_id, m.body, m.created_at
+                 FROM chat_messages m
+                 INNER JOIN chat_messages b ON b.id = $2::uuid AND b.room_id = $1::uuid
+                 WHERE m.room_id = $1::uuid
+                   AND (m.created_at, m.id) < (b.created_at, b.id)
+                 ORDER BY m.created_at DESC, m.id DESC
+                 LIMIT $3",
+            )
+            .bind(room_id.as_str())
+            .bind(before_id.as_str())
+            .bind(limit)
+        } else {
+            sqlx::query(
+                "SELECT id::text, room_id::text, author_id, body, created_at
+                 FROM chat_messages
+                 WHERE room_id = $1::uuid
+                 ORDER BY created_at DESC, id DESC
+                 LIMIT $2",
+            )
+            .bind(room_id.as_str())
+            .bind(limit)
+        };
+        query.fetch_all(&self.pool).await.map_err(store_err)
     }
 }
 
@@ -55,8 +86,8 @@ impl ChatStore for PostgresChatStore {
         .await
         .map_err(store_err)?;
 
-        rows.into_iter()
-            .map(|row| decode_room(&row, Members::default()))
+        rows.iter()
+            .filter_map(|row| unless_damaged(decode_room(row, Members::default())).transpose())
             .collect()
     }
 
@@ -92,16 +123,13 @@ impl ChatStore for PostgresChatStore {
         .await
         .map_err(store_err)?;
 
-        let mut out = Vec::with_capacity(rows.len());
-        for row in rows {
-            let raw_members: Vec<String> = row.get("members");
-            let mut members = Vec::with_capacity(raw_members.len());
-            for m in raw_members {
-                members.push(parse_stored_user(&m)?);
-            }
-            out.push(decode_room(&row, Members::new(members))?);
-        }
-        Ok(out)
+        rows.iter()
+            .filter_map(|row| {
+                let room = parse_members(row.get("id"), row.get::<Vec<String>, _>("members"))
+                    .and_then(|members| decode_room(row, members));
+                unless_damaged(room).transpose()
+            })
+            .collect()
     }
 
     async fn find_dm_by_pair(&self, pair_key: &str) -> Result<Room, ChatError> {
@@ -195,55 +223,26 @@ impl ChatStore for PostgresChatStore {
         before: &Cursor,
         limit: usize,
     ) -> Result<Vec<Message>, ChatError> {
-        let limit = if limit == 0 { 50i64 } else { limit as i64 };
-        let rows = if let Some(before_id) = before.before() {
-            sqlx::query(
-                "SELECT m.id::text, m.room_id::text, m.author_id, m.body, m.created_at
-                 FROM chat_messages m
-                 INNER JOIN chat_messages b ON b.id = $2::uuid AND b.room_id = $1::uuid
-                 WHERE m.room_id = $1::uuid
-                   AND (m.created_at, m.id) < (b.created_at, b.id)
-                 ORDER BY m.created_at DESC, m.id DESC
-                 LIMIT $3",
-            )
-            .bind(room_id.as_str())
-            .bind(before_id.as_str())
-            .bind(limit)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(store_err)?
-        } else {
-            sqlx::query(
-                "SELECT id::text, room_id::text, author_id, body, created_at
-                 FROM chat_messages
-                 WHERE room_id = $1::uuid
-                 ORDER BY created_at DESC, id DESC
-                 LIMIT $2",
-            )
-            .bind(room_id.as_str())
-            .bind(limit)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(store_err)?
-        };
-
-        let mut out = Vec::with_capacity(rows.len());
-        for row in rows {
-            let id: String = row.get("id");
-            let room: String = row.get("room_id");
-            let author: String = row.get("author_id");
-            let body: String = row.get("body");
-            let created_at: DateTime<Utc> = row.get("created_at");
-            out.push(Message::new(
-                MessageId::from_stored(id),
-                RoomId::from_stored(room),
-                parse_stored_user(&author)?,
-                Body::from_stored(body),
-                created_at,
-            ));
+        let limit = if limit == 0 { 50 } else { limit };
+        // Damaged messages do not count towards the page: a short or empty page would look like the end of the history.
+        let mut newest_first = Vec::with_capacity(limit);
+        let mut before = before.clone();
+        loop {
+            let rows = self.messages_before(room_id, &before, limit).await?;
+            for row in &rows {
+                if newest_first.len() < limit {
+                    newest_first.extend(unless_damaged(decode_message(row))?);
+                }
+            }
+            match rows.last() {
+                Some(oldest) if rows.len() == limit && newest_first.len() < limit => {
+                    before = Cursor::parse(oldest.get("id"))?;
+                }
+                _ => break,
+            }
         }
-        out.reverse();
-        Ok(out)
+        newest_first.reverse();
+        Ok(newest_first)
     }
 
     async fn nicknames(&self, user_ids: &[UserId]) -> Result<HashMap<UserId, Nickname>, ChatError> {
@@ -263,7 +262,7 @@ impl ChatStore for PostgresChatStore {
         for row in rows {
             let uid: String = row.get("user_id");
             let nick: String = row.get("nickname");
-            out.insert(parse_stored_user(&uid)?, Nickname::from_stored(nick));
+            out.insert(parse_stored_user(&uid).map_err(|e| ChatError::Store(e.into()))?, Nickname::from_stored(nick));
         }
         Ok(out)
     }
@@ -283,7 +282,7 @@ impl ChatStore for PostgresChatStore {
     }
 }
 
-fn decode_room(row: &sqlx::postgres::PgRow, members: Members) -> Result<Room, ChatError> {
+fn decode_room(row: &PgRow, members: Members) -> Result<Room, ChatError> {
     let id: String = row.get("id");
     let kind_raw: String = row.get("kind");
     let title_raw: String = row.get("title");
@@ -291,6 +290,8 @@ fn decode_room(row: &sqlx::postgres::PgRow, members: Members) -> Result<Room, Ch
     let created_by: String = row.get("created_by");
     let created_at: DateTime<Utc> = row.get("created_at");
 
+    let created_by = parse_stored_user(&created_by)
+        .map_err(|cause| DamagedRow::new("chat_rooms", &id, cause))?;
     let kind = RoomKind::parse_stored(&kind_raw)?;
     let title = if title_raw.is_empty() {
         None
@@ -307,14 +308,88 @@ fn decode_room(row: &sqlx::postgres::PgRow, members: Members) -> Result<Room, Ch
         kind,
         title,
         pair_key,
-        parse_stored_user(&created_by)?,
+        created_by,
         created_at,
         members,
     ))
 }
 
-fn parse_stored_user(raw: &str) -> Result<UserId, ChatError> {
-    UserId::parse(raw).map_err(|e| ChatError::Store(Box::new(e)))
+fn decode_message(row: &PgRow) -> Result<Message, ChatError> {
+    let id: String = row.get("id");
+    let author = parse_stored_user(row.get("author_id"))
+        .map_err(|cause| DamagedRow::new("chat_messages", &id, cause))?;
+    Ok(Message::new(
+        MessageId::from_stored(id),
+        RoomId::from_stored(row.get::<String, _>("room_id")),
+        author,
+        Body::from_stored(row.get::<String, _>("body")),
+        row.get("created_at"),
+    ))
+}
+
+/// One damaged member makes the whole DM damaged: without knowing both sides nobody may read it.
+fn parse_members(
+    room_id: &str,
+    raw: impl IntoIterator<Item = String>,
+) -> Result<Members, ChatError> {
+    raw.into_iter()
+        .map(|stored| parse_stored_user(&stored))
+        .collect::<Result<Vec<_>, _>>()
+        .map(Members::new)
+        .map_err(|cause| DamagedRow::new("chat_dm_members", room_id, cause).into())
+}
+
+/// A stored row whose user id is not valid. A list leaves the row out, so it does not take the other rows with it.
+/// A read of that one row fails.
+#[derive(Debug, thiserror::Error)]
+#[error("damaged row {row} in {table}: {cause}")]
+struct DamagedRow {
+    table: &'static str,
+    row: String,
+    /// Names the problem, never the stored value.
+    cause: StoredUserError,
+}
+
+impl DamagedRow {
+    fn new(table: &'static str, row: &str, cause: StoredUserError) -> Self {
+        Self { table, row: row.to_owned(), cause }
+    }
+}
+
+impl From<DamagedRow> for ChatError {
+    fn from(damaged: DamagedRow) -> Self {
+        ChatError::Store(Box::new(damaged))
+    }
+}
+
+/// Turns a damaged row into `None` and logs it. Other failures stay failures.
+fn unless_damaged<T>(decoded: Result<T, ChatError>) -> Result<Option<T>, ChatError> {
+    match decoded {
+        Ok(value) => Ok(Some(value)),
+        Err(ChatError::Store(error)) if error.is::<DamagedRow>() => {
+            tracing::warn!(%error, "damaged row left out");
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+enum StoredUserError {
+    #[error(transparent)]
+    Invalid(#[from] IdError),
+    #[error("user id has surrounding spaces")]
+    Padded,
+}
+
+/// Reads a user id from the database. Only the exact form that was written is valid: `" alice "` is not alice, and
+/// must not give alice access.
+fn parse_stored_user(stored: &str) -> Result<UserId, StoredUserError> {
+    let id = UserId::parse(stored)?;
+    if id.as_str() != stored {
+        return Err(StoredUserError::Padded);
+    }
+    Ok(id)
 }
 
 fn store_err(err: sqlx::Error) -> ChatError {

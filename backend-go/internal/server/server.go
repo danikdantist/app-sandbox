@@ -27,7 +27,7 @@ type Options struct {
 	// Hello greets callers. Nil leaves the Hello service unmounted.
 	Hello api.HelloService
 	// Relay asks the sibling backend over internal gRPC. Nil leaves Relay unmounted. It comes as a ready handler:
-	// it alone also needs the original token of the caller.
+	// it alone also acts on behalf of the caller.
 	Relay *api.RelayHandler
 	// Notify sends toasts to the caller's sockets. Nil leaves the Notify service unmounted.
 	Notify api.NotifyService

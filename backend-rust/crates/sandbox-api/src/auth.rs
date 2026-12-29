@@ -4,14 +4,14 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use connectrpc::{ConnectError, ErrorCode, RequestContext};
-use dim_auth::{AuthError, Principal};
+use dim_auth::{AuthError, UserId};
 use http::HeaderMap;
 
 /// Answers who sent a request. How the request proves it is known only to the implementation, which the composition
 /// root chooses.
 #[async_trait]
 pub trait Authenticator: Send + Sync + 'static {
-    async fn authenticate(&self, headers: &HeaderMap) -> Result<Principal, AuthError>;
+    async fn authenticate(&self, headers: &HeaderMap) -> Result<UserId, AuthError>;
 }
 
 /// Lets an RPC through only when the authenticator names its caller.
@@ -29,7 +29,7 @@ impl AuthGuard {
     ///
     /// An unreachable SSO produces [`ErrorCode::Unavailable`], any other refusal [`ErrorCode::Unauthenticated`].
     /// The cause goes to the log only.
-    pub async fn authenticate(&self, ctx: &RequestContext) -> Result<Principal, ConnectError> {
+    pub async fn authenticate(&self, ctx: &RequestContext) -> Result<UserId, ConnectError> {
         self.authenticator
             .authenticate(ctx.headers())
             .await
