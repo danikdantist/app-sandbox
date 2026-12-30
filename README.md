@@ -75,6 +75,7 @@ the [Rust build profile rule](../dim-platform/docs/new-app.md#rust-build-profile
 
 `backend-go/gen` and `frontend/src/gen` are not committed: `task gen` and the Docker builds create them.
 `backend-rust/crates/sandbox-proto/src/generated` is committed, because the Rust image does not run buf.
+`task gen` empties these folders before it writes, so a hand-written file placed in one is deleted.
 
 ## Settings
 
