@@ -28,6 +28,9 @@ if [ ! -d backend-go/gen ] || [ ! -d frontend/src/gen ]; then
 fi
 [ -d frontend/node_modules ] || (cd frontend && npm ci)
 
+# The backends restart when a source file of theirs or of their platform libraries is saved.
+watch="$DIM_PLATFORM_DIR/scripts/watch.sh"
+
 # Go backend: HTTP/Connect/gRPC h2c/WS on 8100, WebTransport UDP on 8101.
 run backend-go env \
   SANDBOX_LISTEN=127.0.0.1:8100 \
@@ -38,7 +41,7 @@ run backend-go env \
   SSO_ISSUER="$DIM_SSO_ISSUER" SSO_JWKS_URL="$DIM_SSO_JWKS_URL" \
   WS_COMMON_GRPC_URL="$DIM_WS_GRPC_URL" WS_TOPIC_HMAC_SECRET="$DIM_TOPIC_SECRET" \
   SANDBOX_DATABASE_URL="$DIM_DATABASE_URL" \
-  go run ./cmd/sandbox
+  "$watch" go run ./cmd/sandbox
 # Rust backend: HTTP/Connect/gRPC h2c/WS on 8102, WebTransport UDP on 8103.
 run backend-rust env \
   SANDBOX_LISTEN=127.0.0.1:8102 \
@@ -49,7 +52,7 @@ run backend-rust env \
   SSO_ISSUER="$DIM_SSO_ISSUER" SSO_JWKS_URL="$DIM_SSO_JWKS_URL" \
   WS_COMMON_GRPC_URL="$DIM_WS_GRPC_URL" WS_TOPIC_HMAC_SECRET="$DIM_TOPIC_SECRET" \
   SANDBOX_DATABASE_URL="$DIM_DATABASE_URL" \
-  cargo run --bin sandbox-rust
+  "$watch" cargo run --bin sandbox-rust
 run frontend npm run dev -- --port 15173 --strictPort
 
 wait

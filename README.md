@@ -36,11 +36,17 @@ Run the following in the app repository.
 cd ~/dev/dim/app-sandbox
 task dev     # same stack as dim-infra, after registration and task up
 task gen     # buf generate from proto/
-task test    # gen, lint, Go and Rust tests, frontend tests and build
-task build   # gen, then both binaries and the frontend bundle
+task backend-rust-check   # only whether the Rust backend compiles, faster than a restart
+task check   # lint and test only what differs from master, here and in the platform
+task test    # the complete check: gen, lint, Go and Rust tests, frontend tests and build
+task build   # gen, then release binaries and the frontend bundle; for before a production release
 task lint    # migration parity, credential access, module boundaries (depguard) and clippy
 task migrations:check   # SQL parity only, no database or compilers required
 ```
+
+`task dev` restarts a backend when its sources or a platform library it uses are saved
+([restart on save](../dim-platform/docs/local-dev.md#restart-on-save)). `check.parts` lists what
+`task check` runs ([quick check](../dim-platform/docs/local-dev.md#quick-check)).
 
 Both backend test tasks use the local stack (`127.0.0.1:55432`) by default. For a separate test
 cluster run `task test TEST_DATABASE_URL="$ADMIN_URL"` with a PostgreSQL URL that names the admin

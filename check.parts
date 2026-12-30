@@ -1,0 +1,17 @@
+# The parts of app-sandbox and their checks (dim-platform/scripts/check.sh). Sourced by it.
+
+part proto task check:proto
+part backend-go task check:go
+part backend-rust task check:rust
+part frontend task check:frontend
+part scripts task parts:test
+
+uses backend-go proto
+uses backend-rust proto
+uses frontend proto
+# The backend checks run these scripts.
+uses backend-go scripts/check-credentials.sh scripts/check-credentials.test.sh scripts/check-migrations.sh
+uses backend-rust scripts/check-credentials.sh scripts/check-credentials.test.sh scripts/check-migrations.sh
+# Both backends run their migrations on one database.
+uses backend-go backend-rust/crates/platform-db/migrations
+uses backend-rust backend-go/internal/platform/db/migrations
