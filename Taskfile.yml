@@ -26,7 +26,14 @@ tasks:
   # The checks of one part, for check.parts.
   check:proto:
     cmds:
+      - task: proto:lint
       - task: gen:stale
+
+  proto:lint:
+    desc: Lint the schemas (exceptions for the existing API are in proto/buf.yaml)
+    dir: proto
+    cmds:
+      - '{{.RUN}} buf lint'
 
   check:go:
     cmds:
@@ -61,10 +68,8 @@ tasks:
 
   frontend-deps:
     dir: frontend
-    status:
-      - test node_modules/.package-lock.json -nt package-lock.json
     cmds:
-      - '{{.RUN}} npm ci'
+      - '{{.RUN}} ../../dim-platform/scripts/npm-deps.sh'
 
   parts:test:
     desc: Test which parts task check selects for this repository
@@ -102,6 +107,7 @@ tasks:
   lint:
     desc: Check migrations and credential access, lint the Go backend (module boundaries) and the Rust backend (clippy -D warnings)
     cmds:
+      - task: proto:lint
       - task: parts:test
       - task: migrations:check
       - task: credentials:check

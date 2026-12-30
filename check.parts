@@ -1,10 +1,10 @@
 # The parts of app-sandbox and their checks (dim-platform/scripts/check.sh). Sourced by it.
 
-part proto task check:proto
-part backend-go task check:go
-part backend-rust task check:rust
-part frontend task check:frontend
-part scripts task parts:test
+part proto check:proto
+part backend-go check:go
+part backend-rust check:rust
+part frontend check:frontend
+part scripts parts:test
 
 uses backend-go proto
 uses backend-rust proto

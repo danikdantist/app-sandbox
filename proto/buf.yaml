@@ -5,6 +5,21 @@ modules:
 lint:
   use:
     - STANDARD
+  # The API as it is. New schemas follow STANDARD.
+  ignore_only:
+    SERVICE_SUFFIX:
+      - sandbox/chat/v1/chat.proto
+      - sandbox/hello/v1/hello.proto
+      - sandbox/notify/v1/notify.proto
+      - sandbox/relay/v1/relay.proto
+      - sandbox/room/v1/room.proto
+      - sandbox/wscommon/v1/wscommon.proto
+    RPC_REQUEST_RESPONSE_UNIQUE:
+      - sandbox/room/v1/room.proto
+    RPC_REQUEST_STANDARD_NAME:
+      - sandbox/room/v1/room.proto
+    RPC_RESPONSE_STANDARD_NAME:
+      - sandbox/room/v1/room.proto
 breaking:
   use:
     - FILE

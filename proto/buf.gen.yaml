@@ -1,6 +1,6 @@
 version: v2
-# No `clean: true`: Rust output sits inside a crate with hand-written Cargo.toml and src/lib.rs.
-# `task gen` cleans only the generated subdirectories before running buf.
+# Every output folder holds only generated files, so each one is emptied first.
+clean: true
 plugins:
   - local: protoc-gen-go
     out: ../backend-go/gen
